@@ -330,7 +330,8 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Enable Charge | Switch | |
 | Enable Discharge | Switch | |
 | Charge Target SOC | Number | 4–100 % |
-| Charge / Discharge Slot 1 & 2 Target SOC | Number | 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
+| Charge / Discharge Slot 1 & 2 Target SOC | Number | 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. On three-phase they're write-only: the inverter's read-back of these isn't polled there, so they show as unknown. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
+| Charge / Discharge Slot 3 – 10 Target SOC | Number | As above, for slots 3–10 on 10-slot single-phase models (All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302). Disabled by default; enable the ones you use |
 | Battery SOC Reserve | Number | 4–100 % |
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
@@ -339,6 +340,7 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499, Gen 2 hybrids and Gen 3 hybrids on ARM 316. On Gen 1, and on Gen 2 other than ARM 920, it's write-only: the inverter doesn't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |
 | Discharge Slot 1 & 2 Start / End | Time | |
+| Charge / Discharge Slot 3 – 10 Start / End | Time | 10-slot single-phase models only. Disabled by default; enable the ones you use |
 | Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One, Gen 2 hybrids and Gen 3 hybrids on ARM 316 only |
 
 ### Battery device(s)
@@ -420,8 +422,8 @@ The upstream library makes ~180 inverter fields available; this integration inte
 
 - `enable_*` flags for low-level inverter behaviour (buzzer, RTC, BMS read, frequency derating, auto-judge battery type, …) — changing these from a UI toggle is rarely what you actually want
 - Battery calibration registers, voltage-adjust trims, low-voltage force-charge timers
-- Charge / discharge slots 3 - 10 (slots 1 and 2 cover typical Eco/Timed usage)
-- Per-slot SOC stops on inverters other than the All-in-One: the library allows those writes only where captures have confirmed them, so elsewhere only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.)
+- Charge / discharge slots 3 – 10 on three-phase: the writes are possible, but the inverter's read-back isn't polled there
+- Per-slot SOC stops on 2-slot models (Gen 1, Gen 2, earlier Gen 3 firmware, AC): those inverters have no per-slot targets, so only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
 - The three-phase balance registers

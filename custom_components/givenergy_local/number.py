@@ -209,6 +209,27 @@ SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = 
     for idx in (1, 2)
 )
 
+# Slots 3-10 on single-phase 10-slot models, alongside the slot 3-10 times and like
+# them disabled by default. Three-phase allows the write but has no slots 3-10
+# times exposed and no read-back (HR(240,60) isn't polled there), so it's left out.
+EXTENDED_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
+    GivEnergyNumberEntityDescription(
+        key=f"{kind}_slot_{idx}_target_soc",
+        name=f"{kind.title()} Slot {idx} Target SOC",
+        native_unit_of_measurement=PERCENTAGE,
+        native_min_value=4,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=_inverter_getter(f"{kind}_target_soc_{idx}"),
+        inverter_cmd=_slot_target_cmd(kind, idx),
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+    )
+    for kind in ("charge", "discharge")
+    for idx in range(3, 11)
+)
+
 
 # --- EMS plant-level per-slot SoC targets (only created for EMS plants) ---
 
@@ -363,6 +384,11 @@ async def async_setup_entry(
                 GivEnergyNumberEntity(coordinator, description)
                 for description in SLOT_TARGET_NUMBER_DESCRIPTIONS
             )
+            if caps.has_extended_slots and not caps.is_three_phase:
+                entities.extend(
+                    GivEnergyNumberEntity(coordinator, description)
+                    for description in EXTENDED_SLOT_TARGET_NUMBER_DESCRIPTIONS
+                )
         if create_ac_pair:
             inverter = coordinator.data.inverter
             clean = not coordinator.last_partial_failures
@@ -395,6 +421,13 @@ class GivEnergyNumberEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], Numbe
 
     @property
     def native_value(self) -> float | None:
+        caps = self.coordinator.data.capabilities
+        if self.entity_description.inverter_cmd is not None and (
+            caps is not None and caps.is_three_phase
+        ):
+            # Slot targets are write-only on three-phase: HR(240,60) isn't polled
+            # there, so a value would only be the cached echo of the last write.
+            return None
         return self.entity_description.value_fn(self.coordinator.data.inverter)
 
     async def async_set_native_value(self, value: float) -> None:
