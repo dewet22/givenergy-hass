@@ -246,6 +246,24 @@ def _reconcile_aio_house_consumption(hass: HomeAssistant, serial: str) -> None:
         registry.async_remove(entity_id)
 
 
+def _reconcile_three_phase_grid_power_phase_1(hass: HomeAssistant, serial: str) -> None:
+    """Remove Grid Power Phase 1 on a three-phase entry (#328).
+
+    Introduced: v1.4.15 (2026-12). Removal candidate: when upgrades of three-phase
+    entries from before that release are presumed extinct.
+
+    The sensor reads IR24, in the single-phase register block that reads all zeros
+    on three-phase firmware, so it is now single-phase only and Grid Power L1-L3
+    carry the per-phase figures. An upgraded three-phase entry would otherwise keep
+    the row as a dead, unavailable entity beside Grid Power L1.
+    """
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{serial}_p_grid_out_ph1")
+    if entity_id is not None:
+        _LOGGER.info("Removing %s: single-phase register, zero on three-phase (#328)", entity_id)
+        registry.async_remove(entity_id)
+
+
 def _remove_retired_battery_discharge_year(hass: HomeAssistant, serial: str) -> None:
     """Remove the retired Battery Discharge This Year sensor (#275).
 

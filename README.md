@@ -261,6 +261,7 @@ Grouped by what they tell you. Every cumulative (kWh) sensor feeds the Energy da
 | Grid Power | W | Signed net flow (positive = export). Hidden by default (feeds the flow card); use the split sensors for the Energy dashboard |
 | Grid Power Import / Export | W | Always-positive single-direction power for the Energy dashboard's "Two sensors" option — no sign inversion, so long-term stats aren't lost |
 | Grid Import / Export Today / Total | kWh | |
+| Grid Power L1 / L2 / L3 | W | Three-phase only — per-phase grid flow, signed (positive = export) |
 
 **Home & inverter output**
 
@@ -270,7 +271,8 @@ Grouped by what they tell you. Every cumulative (kWh) sensor feeds the Energy da
 | House Consumption Today | kWh | Derived: PV + grid import − grid export − AC charge |
 | AC Charge Today | kWh | Grid energy used to charge the battery |
 | Inverter Output Today / Total | kWh | |
-| AC Voltage / Frequency | V / Hz | |
+| Inverter Output Power L1 / L2 / L3 | W | Three-phase only |
+| AC Voltage / Frequency | V / Hz | On three-phase this is line-to-line voltage; see *Phase Voltage* for per-phase |
 | Inverter Heatsink / Charger Temperature | °C | |
 
 **Status**
@@ -294,7 +296,9 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | AC Output Voltage / Frequency / Current | V / Hz / A | Inverter output (post-conversion) |
 | Grid Apparent Power | VA | |
 | Inverter Power Factor | — | |
-| Grid Power Phase 1 | W | Useful for 3-phase models |
+| Grid Power Phase 1 | W | Single-phase inverters only |
+| Phase Voltage L1 / L2 / L3 | V | Three-phase only — line-to-neutral voltage per phase |
+| AC Output Current L2 / L3 | A | Three-phase only — phase 1 is *AC Output Current* |
 | Export Power Rate Limit | % | Three-phase only — installer-set grid export power-rate cap (% of rated power) |
 | Inverter Export Total | kWh | Cumulative inverter export to grid |
 | Charge from Grid Total | kWh | Cumulative grid-sourced battery charging |
@@ -411,7 +415,7 @@ The upstream library makes ~180 inverter fields available; this integration inte
 - Per-slot SOC stops on an inverter's own schedule, including slots 1 and 2: only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.) The per-slot registers aren't yet in the library's write-safe set, so they can't be set from here (#319)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
-- Per-phase three-phase data beyond `Grid Power Phase 1` and the three-phase balance registers
+- Per-phase load and the three-phase balance registers
 
 </details>
 

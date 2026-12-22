@@ -184,7 +184,14 @@ def test_single_phase_only_sensors_gated_on_three_phase():
     permanently-unavailable orphan entities on three-phase inverters (#94), and
     t_battery would read a frozen, unpopulated single-phase register there (#174)."""
     inv = MagicMock()
-    gated_keys = {"p_pv", "e_pv_day", "battery_capacity_kwh", "t_battery", "soc_kwh"}
+    gated_keys = {
+        "p_pv",
+        "e_pv_day",
+        "battery_capacity_kwh",
+        "t_battery",
+        "soc_kwh",
+        "p_grid_out_ph1",
+    }
 
     # Every gated key must actually carry the flag (guards against silent drift if
     # one is renamed/removed) ...
@@ -197,6 +204,38 @@ def test_single_phase_only_sensors_gated_on_three_phase():
     # ... and retained on single-phase.
     for key in gated_keys:
         assert _include_inverter_sensor(_inverter_desc(key), inv, False) is True
+
+
+PER_PHASE_KEYS = {
+    f"{field}{n}"
+    for field in ("p_meter_active_ac", "p_inverter_active_ac", "v_out_ac")
+    for n in (1, 2, 3)
+} | {"i_ac2", "i_ac3"}
+
+
+def test_per_phase_sensors_gated_to_three_phase():
+    """Per-phase grid, inverter output, voltage and current (#328) exist only on
+    the three-phase model, so they gate on detected topology - never on a None at
+    setup, which a missed first read would make permanent."""
+    inv = MagicMock()
+    flagged = {d.key for d in INVERTER_SENSORS if d.three_phase_only}
+    assert flagged == PER_PHASE_KEYS
+    for key in PER_PHASE_KEYS:
+        desc = _inverter_desc(key)
+        assert desc.skip_if_none is False
+        assert _include_inverter_sensor(desc, inv, True) is True
+        assert _include_inverter_sensor(desc, inv, False) is False
+
+
+def test_per_phase_value_fns_read_three_phase_fields():
+    from givenergy_modbus.model.inverter import SinglePhaseInverter
+    from givenergy_modbus.model.inverter_threephase import ThreePhaseInverter
+
+    for key in PER_PHASE_KEYS:
+        desc = _inverter_desc(key)
+        assert key in ThreePhaseInverter.model_fields, key
+        # A single-phase model never gets these, but the value_fn must not raise.
+        assert desc.value_fn(SinglePhaseInverter()) is None
 
 
 def test_export_power_rate_is_three_phase_only():
@@ -257,12 +296,14 @@ async def test_expected_sensor_count(hass, setup_integration):
     # -1: e_load_today (3ph-only). -2: the Inverter Output pair reads None on
     # hybrids (modbus 2.10.0 Slice A — only Model.AC/ALL_IN_ONE populate it).
     # -1: export_power_rate (3ph-only HR1063, absent on the single-phase mock — #178).
+    # Minus the three_phase_only per-phase readings (#328).
     expected = (
         len(INVERTER_SENSORS)
         + len(BATTERY_SENSORS)
         + len(BATTERY_CELL_SENSORS)
         + len(COORDINATOR_SENSORS)
         - 4
+        - len(PER_PHASE_KEYS)
     )
     assert len(sensors) == expected
 
@@ -400,6 +441,54 @@ async def test_single_phase_only_sensors_absent_on_three_phase(
         assert registry.async_get_entity_id("sensor", DOMAIN, f"SA1234G123_{key}") is None, (
             f"{key} should be suppressed on three-phase"
         )
+
+
+async def test_per_phase_sensors_on_three_phase(hass, mock_client, mock_config_entry):
+    """#328: phase 2 and 3 readings appear on a three-phase plant. Meter power is
+    signed, positive = export: on the reporter's capture, per-phase load equals
+    inverter output minus meter power while import reads 0."""
+    from givenergy_modbus.model.inverter import Model
+    from givenergy_modbus.model.plant import PlantCapabilities
+
+    mock_client.plant.capabilities = PlantCapabilities(
+        device_type=Model.HYBRID_3PH,
+        inverter_address=0x32,
+        meter_addresses=[],
+        lv_battery_addresses=[0x32],
+        bcu_stacks=[],
+    )
+    inv = mock_client.plant.inverter
+    inv.p_meter_active_ac1, inv.p_meter_active_ac2, inv.p_meter_active_ac3 = 62, 0, -15
+    inv.p_inverter_active_ac1, inv.p_inverter_active_ac2 = 397, 385
+    inv.p_inverter_active_ac3 = 5
+    inv.v_out_ac1, inv.v_out_ac2, inv.v_out_ac3 = 247.4, 247.4, 245.9
+    inv.i_ac2, inv.i_ac3 = 2.0, 0.9
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    expected = {
+        "p_meter_active_ac1": ("62", "Grid Power L1"),
+        "p_meter_active_ac3": ("-15", "Grid Power L3"),
+        "p_inverter_active_ac2": ("385", "Inverter Output Power L2"),
+        "v_out_ac3": ("245.9", "Phase Voltage L3"),
+        "i_ac3": ("0.9", "AC Output Current L3"),
+    }
+    registry = er.async_get(hass)
+    for key, (value, name) in expected.items():
+        eid = registry.async_get_entity_id("sensor", DOMAIN, f"SA1234G123_{key}")
+        assert eid is not None, key
+        entry = registry.async_get(eid)
+        if entry.disabled_by is None:
+            assert hass.states.get(eid).state == value, key
+        assert (entry.original_name or "").endswith(name), (key, entry.original_name)
+
+
+async def test_per_phase_sensors_absent_on_single_phase(hass, setup_integration):
+    registry = er.async_get(hass)
+    for key in PER_PHASE_KEYS:
+        assert registry.async_get_entity_id("sensor", DOMAIN, f"SA1234G123_{key}") is None, key
 
 
 async def test_pv_power_sensor(hass, setup_integration):

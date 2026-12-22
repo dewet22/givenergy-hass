@@ -82,6 +82,7 @@ from .migrations import (
     _reconcile_pv_string_vi_sensors,
     _reconcile_readability_gated_controls,
     _reconcile_reclassified_single_phase_sensors,
+    _reconcile_three_phase_grid_power_phase_1,
     _remove_retired_battery_discharge_year,
 )
 from .predbat import generate_apps_yaml
@@ -672,6 +673,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     capabilities = coordinator.data.capabilities
     if capabilities is not None and capabilities.device_type is Model.ALL_IN_ONE:
         _reconcile_aio_house_consumption(hass, coordinator.data.inverter_serial_number)
+
+    # Grid Power Phase 1 is single-phase only now (#328): its IR24 source reads zero
+    # on three-phase firmware, so remove the stale row an upgraded entry keeps.
+    if capabilities is not None and capabilities.is_three_phase:
+        _reconcile_three_phase_grid_power_phase_1(hass, coordinator.data.inverter_serial_number)
 
     # PV Generation reads None on Model.AC / ALL_IN_ONE since 2.10.0 (Slice A):
     # rename the pair in place to Inverter Output (same-register history rides)

@@ -78,6 +78,9 @@ class GivEnergyInverterSensorDescription(SensorEntityDescription):
     # underlying field is single-phase-only (e.g. a p_pv1+p_pv2 sum) and so would
     # be meaningless or surface as a permanently-unavailable orphan entity.
     single_phase_only: bool = False
+    # The mirror: only created on three-phase inverters, gated on detected topology
+    # (not on a None at setup, which a missed first read would make permanent).
+    three_phase_only: bool = False
     # If True, the entity's native_value is clamped to never decrease within a
     # session. Use for computed TOTAL_INCREASING sensors whose source value can
     # transiently dip due to multi-register polling skew.
@@ -323,6 +326,64 @@ def _soc_kwh(inv: InverterModel) -> float | None:
     if soc is None or capacity is None:
         return None
     return soc / 100 * capacity
+
+
+def _phase_attr(name: str) -> Callable[[InverterModel], Any]:
+    return lambda inv: getattr(inv, name, None)
+
+
+# Three-phase per-phase readings (#328). Meter power is signed, positive = export
+# (house convention): on the #328 capture, per-phase load equals inverter output
+# minus meter power while import reads 0. v_ac1-3 are line-to-line on three-phase,
+# so phase (line-to-neutral) voltage comes from v_out_ac1-3. i_ac1 is the existing
+# AC Output Current sensor; phases 2 and 3 are added here.
+PER_PHASE_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = tuple(
+    GivEnergyInverterSensorDescription(
+        key=f"{attr}{n}",
+        name=f"{label} L{n}",
+        native_unit_of_measurement=unit,
+        device_class=device_class,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_phase_attr(f"{attr}{n}"),
+        entity_category=category,
+        three_phase_only=True,
+    )
+    for attr, label, unit, device_class, category, phases in (
+        (
+            "p_meter_active_ac",
+            "Grid Power",
+            UnitOfPower.WATT,
+            SensorDeviceClass.POWER,
+            None,
+            (1, 2, 3),
+        ),
+        (
+            "p_inverter_active_ac",
+            "Inverter Output Power",
+            UnitOfPower.WATT,
+            SensorDeviceClass.POWER,
+            None,
+            (1, 2, 3),
+        ),
+        (
+            "v_out_ac",
+            "Phase Voltage",
+            UnitOfElectricPotential.VOLT,
+            SensorDeviceClass.VOLTAGE,
+            EntityCategory.DIAGNOSTIC,
+            (1, 2, 3),
+        ),
+        (
+            "i_ac",
+            "AC Output Current",
+            UnitOfElectricCurrent.AMPERE,
+            SensorDeviceClass.CURRENT,
+            EntityCategory.DIAGNOSTIC,
+            (2, 3),
+        ),
+    )
+    for n in phases
+)
 
 
 INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
@@ -792,6 +853,7 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         value_fn=lambda inv: inv.i_ac1,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    *PER_PHASE_SENSORS,
     GivEnergyInverterSensorDescription(
         key="p_grid_apparent",
         name="Grid Apparent Power",
@@ -816,6 +878,9 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
         skip_if_none=True,
+        # IR24 sits in the single-phase block, which reads all zeros on three-phase
+        # firmware (#328); Grid Power L1-L3 carry the per-phase figures there.
+        single_phase_only=True,
         value_fn=lambda inv: inv.p_grid_out_ph1,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -2514,6 +2579,8 @@ def _include_inverter_sensor(
     skip the offending sensor with a warning, but keep the rest.
     """
     if description.single_phase_only and is_three_phase:
+        return False
+    if description.three_phase_only and not is_three_phase:
         return False
     if description.skip_if_aio and is_aio:
         return False
