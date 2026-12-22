@@ -52,6 +52,9 @@ async function regSet(hass) {
 }
 
 const titles = (dash) => dash.views.map((v) => v.title);
+const healthCards = (dash) => view(dash, "Battery Health").sections[0].cards;
+const heatmapOf = (dash) => healthCards(dash).find((c) => c.type === "custom:ge-cell-heatmap");
+const healthRefs = (dash) => collectRefs(view(dash, "Battery Health"));
 const view = (dash, title) => dash.views.find((v) => v.title === title);
 const card = (v, pred) => (v.cards || []).find(pred);
 const byTitle = (t) => (c) => c.title === t;
@@ -104,8 +107,14 @@ describe("classic dashboard structure", () => {
     expect(v.sections.length).toBe(1);
     expect(v.sections[0].cards[0].title).toBe("Module MOD1");
     expect(hasNullEntity(v)).toBe(false);
-    // 24-cell modules stay out of Battery Health's 16-cell LV views for now.
-    expect(view(dash, "Battery Health")).toBeUndefined();
+    // A 24-cell AIO module gets a full heatmap row and all 24 voltage series.
+    const hm = heatmapOf(dash);
+    expect(hm.rows.map((r) => r.name)).toEqual(["MOD1"]);
+    expect(hm.rows[0].cells.length).toBe(24);
+    expect(hm.rows[0].cells[23]).toMatch(/_v_cell_24$/);
+    const charted = await withCards(["apexcharts-card"], () => GE.generateDashboard({}, hass));
+    expect(healthRefs(charted).some((r) => r.endsWith("_v_cell_24"))).toBe(true);
+    expect(healthRefs(charted).some((r) => r.endsWith("_cell_temperature_max"))).toBe(true);
   });
 
   it("keeps HV modules when their per-cell sensors are on (#310)", async () => {
@@ -116,9 +125,12 @@ describe("classic dashboard structure", () => {
     });
     const dash = await GE.generateDashboard({}, hass);
     expect(view(dash, "Batteries").sections.length).toBe(4);
-    // Battery Health stays on directly-linked packs: its heatmap and chart assume
-    // 16-cell LV packs, so 24-cell HV modules are kept out until they're supported.
-    expect(view(dash, "Battery Health")).toBeUndefined();
+    // HV modules reach Battery Health through their stack, with all 24 cells.
+    const hm = heatmapOf(dash);
+    expect(hm.rows.map((r) => r.name)).toEqual(["BMU1", "BMU2", "BMU3"]);
+    expect(hm.rows.every((r) => r.cells.length === 24)).toBe(true);
+    const charted = await withCards(["apexcharts-card"], () => GE.generateDashboard({}, hass));
+    expect(healthRefs(charted).some((r) => r.includes("bmu3") && r.endsWith("_v_cell_24"))).toBe(true);
   });
 
   it("never borrows another plant's HV stack for a batteryless pinned inverter (#310)", async () => {
@@ -145,7 +157,8 @@ describe("classic dashboard structure", () => {
     });
     const dash = await GE.generateDashboard({}, hass);
     expect(view(dash, "Batteries")).toBeUndefined();
-    expect(view(dash, "Battery Health")).toBeUndefined();
+    // Its cell voltages are still enabled, so Battery Health still has data.
+    expect(view(dash, "Battery Health")).toBeTruthy();
   });
 
   it("renders an AIO plant's modules in Batteries with cell sensors off (#310)", async () => {
@@ -162,6 +175,36 @@ describe("classic dashboard structure", () => {
     const hass = makeHass({ batterySerials: ["BAT1", "BAT2", "BAT3"] });
     const dash = await GE.generateDashboard({}, hass);
     expect(view(dash, "Batteries").sections.length).toBe(3);
+  });
+});
+
+describe("cell heatmap rows", () => {
+  it("gives LV packs registry-resolved 16-cell rows, area prefix included", async () => {
+    const hass = makeHass({ batterySerials: ["BAT1", "BAT2"], areaPrefix: "loft_" });
+    const dash = await GE.generateDashboard({}, hass);
+    const hm = heatmapOf(dash);
+    expect(hm.rows.map((r) => r.name)).toEqual(["BAT1", "BAT2"]);
+    expect(hm.rows[0].cells.length).toBe(16);
+    expect(hm.rows[0].cells[0]).toBe("sensor.loft_ge_bat1_v_cell_01");
+  });
+
+  it("models rows of different lengths against live states", () => {
+    const states = {
+      "sensor.a1": { state: "3.301" },
+      "sensor.a2": { state: "unavailable" },
+      "sensor.b24": { state: "3.299" },
+    };
+    const model = GE.heatmapModel(
+      [
+        { name: "A", cells: ["sensor.a1", "sensor.a2"] },
+        { name: "B", cells: Array.from({ length: 23 }, () => null).concat(["sensor.b24"]) },
+      ],
+      (eid) => states[eid] || null
+    );
+    expect(model.nCells).toBe(24);
+    expect(model.rows[0].vals).toEqual([3.301, null]);
+    expect(model.rows[1].vals.length).toBe(24);
+    expect(model.rows[1].vals[23]).toBe(3.299);
   });
 });
 
