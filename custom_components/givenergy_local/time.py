@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_BATTERY_DATA_ONLY, DOMAIN
 from .coordinator import GivEnergyUpdateCoordinator, InverterModel
-from .pause import PAUSE_SLOT_REGISTERS, pause_writable
+from .pause import PAUSE_SLOT_REGISTERS, pause_readable, pause_writable
 from .sensor import _device_kind
 
 
@@ -267,6 +267,10 @@ class GivEnergyTimeEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], TimeEnt
 
     @property
     def native_value(self) -> dt_time | None:
+        if self.entity_description.pause_registers and not pause_readable(
+            self.coordinator.data.capabilities
+        ):
+            return None  # write-only (Gen 2 off ARM 920): don't present a cached write echo
         slot = self.entity_description.slot_fn(self.coordinator.data.inverter)
         if slot is None:
             return None

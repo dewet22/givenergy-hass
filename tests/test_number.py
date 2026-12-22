@@ -294,8 +294,34 @@ def test_slot_target_soc_gate_matches_library_capability():
     appear exactly where the write is allowed."""
     from givenergy_modbus.model import manifest
 
-    allowed = {m for m in Model if manifest.has_capability("has_slot_target_soc", m)}
-    assert allowed == {Model.ALL_IN_ONE}
+    assert manifest.has_capability("has_slot_target_soc", Model.ALL_IN_ONE)
+    assert not manifest.has_capability("has_slot_target_soc", Model.HYBRID_GEN2, 920)
+
+
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "expected"),
+    [
+        (Model.ALL_IN_ONE, None, True),
+        (Model.HYBRID_GEN4, None, True),
+        (Model.HYBRID_GEN3, 303, True),
+        (Model.HYBRID_GEN3, 302, False),  # firmware-gated: fails closed at or below 302
+        (Model.HYBRID_GEN3, None, False),
+        (Model.HYBRID_GEN2, 920, False),
+    ],
+)
+async def test_slot_target_soc_follows_model_and_firmware(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, expected
+):
+    """The gate passes the ARM firmware, so firmware-gated models (Gen 3 above ARM
+    302) get the targets rather than failing closed."""
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    present = _maybe_entity_id(hass, "SA1234G123_charge_slot_1_target_soc") is not None
+    assert present is expected
 
 
 async def test_set_slot_target_soc_refuses_fractional_value(

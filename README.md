@@ -330,16 +330,16 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Enable Charge | Switch | |
 | Enable Discharge | Switch | |
 | Charge Target SOC | Number | 4–100 % |
-| Charge / Discharge Slot 1 & 2 Target SOC | Number | All-in-One only — 4–100 %, the SOC at which that slot stops. Slot 2's targets are less certain: which time window they apply to hasn't been confirmed yet |
+| Charge / Discharge Slot 1 & 2 Target SOC | Number | 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
 | Battery SOC Reserve | Number | 4–100 % |
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Min Power Reserve | Number | 4–100 % |
 | Battery Power Mode | Select | Export / Self Consumption |
-| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499 and Gen 3 hybrids on ARM 316. On Gen 1 it's write-only: the inverter can't report the current setting, so it shows as unknown |
+| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499, Gen 2 hybrids and Gen 3 hybrids on ARM 316. On Gen 1, and on Gen 2 other than ARM 920, it's write-only: the inverter doesn't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |
 | Discharge Slot 1 & 2 Start / End | Time | |
-| Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One and Gen 3 hybrids on ARM 316 only |
+| Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One, Gen 2 hybrids and Gen 3 hybrids on ARM 316 only |
 
 ### Battery device(s)
 

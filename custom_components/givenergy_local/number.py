@@ -175,13 +175,13 @@ AC_COUPLED_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
 )
 
 
-# --- All-in-One per-slot SOC targets (#319) ---
+# --- Per-slot SOC targets (#319) ---
 
 # HR242/245 (charge) and HR272/275 (discharge): the SOC at which slot 1 or 2 stops.
-# The library allows the write only on models with AIO capture evidence and raises
-# ValueError on any other, so creation follows the same manifest fact. Slot 1's
-# targets pair unambiguously with the slot 1 times; which time window the slot 2
-# targets govern is not yet confirmed (the app shows a second pair of slot 2 times).
+# The library allows the write per model and ARM firmware and raises ValueError
+# elsewhere, so creation follows the same manifest fact. Charge slot 2's window is
+# HR243/244 on these 10-slot models (givenergy-modbus 2.17.0); which window the
+# discharge slot 2 target governs is still open (modbus #451).
 
 
 def _inverter_getter(attr: str) -> Callable[[InverterModel], float | None]:
@@ -192,7 +192,7 @@ def _slot_target_cmd(kind: str, idx: int) -> Callable[[InverterModel, int], list
     return lambda inv, soc: getattr(inv, f"set_{kind}_slot_target_soc")(idx, soc)
 
 
-AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
+SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
     GivEnergyNumberEntityDescription(
         key=f"{kind}_slot_{idx}_target_soc",
         name=f"{kind.title()} Slot {idx} Target SOC",
@@ -342,10 +342,12 @@ async def async_setup_entry(
         entities.extend(
             GivEnergyNumberEntity(coordinator, description) for description in descriptions
         )
-        if caps is not None and manifest.has_capability("has_slot_target_soc", caps.device_type):
+        if caps is not None and manifest.has_capability(
+            "has_slot_target_soc", caps.device_type, caps.arm_firmware_version
+        ):
             entities.extend(
                 GivEnergyNumberEntity(coordinator, description)
-                for description in AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS
+                for description in SLOT_TARGET_NUMBER_DESCRIPTIONS
             )
         if create_ac_pair:
             inverter = coordinator.data.inverter
