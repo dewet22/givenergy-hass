@@ -239,7 +239,7 @@ async def test_redetect_plant_service_clears_cache_and_reloads(
     # setup_integration.entry_id — that's the linkage the service walks.
     device_reg = dr.async_get(hass)
     inverter_device = next(
-        d for d in device_reg.devices.values() if setup_integration.entry_id in d.config_entries
+        d for d in device_reg.devices if d.config_entry_id == setup_integration.entry_id
     )
 
     fake_store = AsyncMock()
@@ -280,7 +280,7 @@ async def test_set_system_datetime_service_sends_command(hass, mock_client, setu
     """The set_system_datetime service writes the inverter clock for the device."""
     device_reg = dr.async_get(hass)
     inverter_device = next(
-        d for d in device_reg.devices.values() if setup_integration.entry_id in d.config_entries
+        d for d in device_reg.devices if d.config_entry_id == setup_integration.entry_id
     )
     await hass.services.async_call(
         DOMAIN,
@@ -294,7 +294,7 @@ async def test_set_system_datetime_service_sends_command(hass, mock_client, setu
 def _inverter_device_id(hass, entry_id):
     """Return the HA device_id of the inverter registered for `entry_id`."""
     device_reg = dr.async_get(hass)
-    return next(d for d in device_reg.devices.values() if entry_id in d.config_entries).id
+    return next(d for d in device_reg.devices if d.config_entry_id == entry_id).id
 
 
 async def test_reboot_inverter_service_sends_command(hass, mock_client, setup_integration):
@@ -857,7 +857,7 @@ async def test_expose_recommended_entities_service(hass, mock_client, setup_inte
     set against unique_id suffixes, and calls async_expose_entity for each."""
     device_reg = dr.async_get(hass)
     inverter_device = next(
-        d for d in device_reg.devices.values() if setup_integration.entry_id in d.config_entries
+        d for d in device_reg.devices if d.config_entry_id == setup_integration.entry_id
     )
 
     with patch("custom_components.givenergy_local.async_expose_entity") as expose_mock:
@@ -911,7 +911,7 @@ async def test_expose_recommended_entities_honours_custom_assistants_list(
     """The `assistants` parameter routes a single exposure call per (entity, assistant)."""
     device_reg = dr.async_get(hass)
     inverter_device = next(
-        d for d in device_reg.devices.values() if setup_integration.entry_id in d.config_entries
+        d for d in device_reg.devices if d.config_entry_id == setup_integration.entry_id
     )
 
     with patch("custom_components.givenergy_local.async_expose_entity") as expose_mock:

@@ -54,7 +54,7 @@ This integration sits in a cloud-free GivEnergy ecosystem, with a hardware-agnos
 ## Requirements
 
 - A [supported GivEnergy inverter](#supported-inverters) on your local network (wifi or ethernet), with its Modbus TCP port reachable from Home Assistant (default **8899**)
-- Home Assistant 2026.5 or later (it ships the Python 3.14 this integration needs)
+- Home Assistant 2026.10 or later
 
 Inverter communication is handled by the [`givenergy-modbus`](https://github.com/dewet22/givenergy-modbus) library.
 

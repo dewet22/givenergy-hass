@@ -20,7 +20,7 @@ givenergy-modbus as its core library.
 ## Key Notes
 - Depends on givenergy-modbus — mind breaking changes in that library
 - Home Assistant custom integration conventions apply (config flow, entity registry, etc.)
-- Requires HA 2025.4+, Python 3.14.2+
+- Requires HA 2026.10+ (hacs.json), Python 3.14.2+
 - Changes to entity names/IDs are breaking for existing HA installations
 - Be conservative with polling frequency — querying too often disrupts cloud metrics
   (device address 0x11 is the EMS; its interaction with the GivEnergy cloud is a known

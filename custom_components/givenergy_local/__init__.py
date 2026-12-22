@@ -8,13 +8,13 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-import voluptuous as vol
+import probatio as vol
 from givenergy_modbus.client import commands
 from givenergy_modbus.model.inverter import Model
 from givenergy_modbus.model.plant import Plant, PlantCapabilities
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
-from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http.server import StaticPathConfig
 from homeassistant.components.persistent_notification import (
     async_create as async_create_notification,
 )
@@ -203,11 +203,10 @@ def _coordinator_for_device(
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         return None
-    for entry_id in device.config_entries:
-        coordinator = hass.data.get(DOMAIN, {}).get(entry_id)
-        if coordinator is not None:
-            return coordinator
-    return None
+    coordinator: GivEnergyUpdateCoordinator | None = hass.data.get(DOMAIN, {}).get(
+        device.config_entry_id
+    )
+    return coordinator
 
 
 def _entry_id_for_serial(hass: HomeAssistant, serial: str) -> str | None:
@@ -223,12 +222,12 @@ def _entry_id_for_serial(hass: HomeAssistant, serial: str) -> str | None:
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.unique_id and entry.unique_id.upper() == serial_upper:
             return entry.entry_id
-    # Fallback: device registry identifier.
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, serial_upper)})
-    if device is not None:
-        for entry_id in device.config_entries:
-            if entry_id in hass.data.get(DOMAIN, {}):
-                return entry_id
+    # Fallback: device registry identifier. Identifiers are unique only within a
+    # config entry, so look the serial up in each loaded entry of ours.
+    dev_reg = dr.async_get(hass)
+    for entry_id in hass.data.get(DOMAIN, {}):
+        if dev_reg.async_get_device_by_identifier((DOMAIN, serial_upper), entry_id):
+            return entry_id
     return None
 
 
@@ -248,13 +247,9 @@ def _resolve_target(hass: HomeAssistant, call_data: dict) -> tuple[str | None, s
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         return None, f"No GivEnergy device found for device_id {device_id!r}"
-    entry_id = next(
-        (eid for eid in device.config_entries if eid in hass.data.get(DOMAIN, {})),
-        None,
-    )
-    if entry_id is None:
+    if device.config_entry_id not in hass.data.get(DOMAIN, {}):
         return None, f"No GivEnergy config entry found for device {device_id!r}"
-    return entry_id, ""
+    return device.config_entry_id, ""
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -865,11 +860,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise HomeAssistantError(
                     f"No GivEnergy device found for {call.data['device_id']!r}"
                 )
-            target_entry_id = next(
-                (eid for eid in device.config_entries if eid in hass.data.get(DOMAIN, {})),
-                None,
-            )
-            if target_entry_id is None:
+            target_entry_id = device.config_entry_id
+            if target_entry_id not in hass.data.get(DOMAIN, {}):
                 raise HomeAssistantError(
                     f"No GivEnergy config entry found for device {call.data['device_id']!r}"
                 )
@@ -919,9 +911,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # inspect/download link — same delivery model as frame captures (#289).
             ent_reg = er.async_get(hass)
             dev_reg = dr.async_get(hass)
-            yaml_text = generate_apps_yaml(
-                list(ent_reg.entities.values()), list(dev_reg.devices.values())
-            )
+            yaml_text = generate_apps_yaml(list(ent_reg.entities.values()), list(dev_reg.devices))
             epoch = int(dt_util.utcnow().timestamp())
             filename = f"predbat_givenergy_{epoch}.yaml"
             directory = predbat_dir(hass)
