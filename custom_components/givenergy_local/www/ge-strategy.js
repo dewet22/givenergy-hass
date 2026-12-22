@@ -205,12 +205,9 @@
     var anyViaLinks = batteries.concat(batteryDevices).some(function (b) {
       return b.viaDeviceId;
     });
-    var ownBatteries = batteries.filter(function (b) {
-      return target && b.viaDeviceId === target.deviceId;
-    });
-    if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
-    // Same ownership rule for stacks/modules, plus one hop: HV modules hang off
-    // their stack, not the inverter, so a module is owned when its stack is.
+    // One hop for HV: modules hang off their stack, not the inverter, so a device
+    // is owned when its via_device is the target or a stack the target owns. Applies
+    // to both lists - a module with its per-cell sensors on sits in `batteries`.
     var ownStackIds = new Set(
       batteryDevices
         .filter(function (b) {
@@ -220,9 +217,12 @@
           return b.deviceId;
         })
     );
-    var ownBatteryDevices = batteryDevices.filter(function (b) {
+    function owned(b) {
       return (target && b.viaDeviceId === target.deviceId) || ownStackIds.has(b.viaDeviceId);
-    });
+    }
+    var ownBatteries = batteries.filter(owned);
+    if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
+    var ownBatteryDevices = batteryDevices.filter(owned);
     if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
 
     return {

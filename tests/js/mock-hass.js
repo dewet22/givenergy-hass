@@ -213,7 +213,11 @@ function makeHass(opts) {
         name: "GivEnergy HV Battery Module " + modSerial,
         via_device_id: stackId,
       });
-      entities.push.apply(entities, entitiesFor(modId, modSerial, MODULE_KEYS, prefix, opts.omitKeys, opts.disabledKeys));
+      let hvModKeys = MODULE_KEYS.slice();
+      if (opts.moduleCells) {
+        for (let c = 1; c <= 24; c++) hvModKeys.push("v_cell_" + (c < 10 ? "0" + c : "" + c));
+      }
+      entities.push.apply(entities, entitiesFor(modId, modSerial, hvModKeys, prefix, opts.omitKeys, opts.disabledKeys));
     });
   });
 

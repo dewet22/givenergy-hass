@@ -107,6 +107,20 @@ describe("classic dashboard structure", () => {
     expect(view(dash, "Battery Health")).toBeTruthy();
   });
 
+  it("keeps HV modules when their per-cell sensors are on (#310)", async () => {
+    const hass = makeHass({
+      batterySerials: [],
+      hvStacks: [{ address: "0x70", modules: ["BMU1", "BMU2", "BMU3"] }],
+      moduleCells: true,
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(view(dash, "Batteries").sections.length).toBe(4);
+    const heatmap = view(dash, "Battery Health").sections[0].cards.find(
+      (c) => c.type === "custom:ge-cell-heatmap"
+    );
+    expect(heatmap.batteries).toEqual(["BMU1", "BMU2", "BMU3"]);
+  });
+
   it("never borrows another plant's HV stack for a batteryless pinned inverter (#310)", async () => {
     const hass = makeHass({
       inverterSerial: "INV123",
