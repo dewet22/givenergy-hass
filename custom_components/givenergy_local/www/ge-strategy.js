@@ -205,9 +205,8 @@
     var anyViaLinks = batteries.concat(batteryDevices).some(function (b) {
       return b.viaDeviceId;
     });
-    // One hop for HV: modules hang off their stack, not the inverter, so a device
-    // is owned when its via_device is the target or a stack the target owns. Applies
-    // to both lists - a module with its per-cell sensors on sits in `batteries`.
+    // One hop for HV: modules hang off their stack, not the inverter, so a module
+    // belongs to the plant when its via_device is a stack the target owns.
     var ownStackIds = new Set(
       batteryDevices
         .filter(function (b) {
@@ -217,12 +216,23 @@
           return b.deviceId;
         })
     );
-    function owned(b) {
-      return (target && b.viaDeviceId === target.deviceId) || ownStackIds.has(b.viaDeviceId);
+    function direct(b) {
+      return target && b.viaDeviceId === target.deviceId;
     }
-    var ownBatteries = batteries.filter(owned);
+    function viaOwnStack(b) {
+      return ownStackIds.has(b.viaDeviceId);
+    }
+    // `batteries` feeds Battery Health, whose heatmap and voltage chart assume
+    // 16-cell LV naming, so it keeps direct links only. A module reached through
+    // its stack (one with per-cell sensors on lands in `batteries`) is shown in
+    // the Batteries view alongside the other stacks/modules instead.
+    var ownBatteries = batteries.filter(direct);
     if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
-    var ownBatteryDevices = batteryDevices.filter(owned);
+    var ownBatteryDevices = batteryDevices
+      .filter(function (b) {
+        return direct(b) || viaOwnStack(b);
+      })
+      .concat(batteries.filter(viaOwnStack));
     if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
 
     return {

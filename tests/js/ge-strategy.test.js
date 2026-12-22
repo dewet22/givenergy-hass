@@ -115,10 +115,9 @@ describe("classic dashboard structure", () => {
     });
     const dash = await GE.generateDashboard({}, hass);
     expect(view(dash, "Batteries").sections.length).toBe(4);
-    const heatmap = view(dash, "Battery Health").sections[0].cards.find(
-      (c) => c.type === "custom:ge-cell-heatmap"
-    );
-    expect(heatmap.batteries).toEqual(["BMU1", "BMU2", "BMU3"]);
+    // Battery Health stays on directly-linked packs: its heatmap and chart assume
+    // 16-cell LV packs, so 24-cell HV modules are kept out until they're supported.
+    expect(view(dash, "Battery Health")).toBeUndefined();
   });
 
   it("never borrows another plant's HV stack for a batteryless pinned inverter (#310)", async () => {
