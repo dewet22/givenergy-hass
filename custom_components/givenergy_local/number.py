@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from givenergy_modbus.client import commands
 from givenergy_modbus.model import manifest
 from givenergy_modbus.model.ems import Ems
+from givenergy_modbus.model.plant import PlantCapabilities
 from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower
@@ -173,6 +174,30 @@ AC_COUPLED_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
     ),
 )
+
+
+# Three-phase homes of the AC pair: HR1110 (charge) / HR1108 (discharge), which the
+# three-phase model already decodes as battery_charge_limit_ac / _discharge_limit_ac
+# (givenergy-modbus 2.18.0). Same keys as the single-phase pair: the two are mutually
+# exclusive, and both are the inverter's charge/discharge power rate.
+THREE_PHASE_AC_LIMIT_REGISTERS = frozenset({1108, 1110})
+THREE_PHASE_AC_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
+    replace(
+        AC_COUPLED_NUMBER_DESCRIPTIONS[0],
+        set_value_cmd=lambda v: commands.set_battery_charge_limit_ac_3ph(int(v)),
+    ),
+    replace(
+        AC_COUPLED_NUMBER_DESCRIPTIONS[1],
+        set_value_cmd=lambda v: commands.set_battery_discharge_limit_ac_3ph(int(v)),
+    ),
+)
+
+
+def _registers_writable(caps: PlantCapabilities | None, registers: frozenset[int]) -> bool:
+    """True when the library allows writing every register in `registers` on this plant."""
+    if caps is None:
+        return False
+    return registers <= manifest.write_safe_registers(caps.device_type, caps.arm_firmware_version)
 
 
 # --- Per-slot SOC targets (#319) ---
@@ -395,6 +420,14 @@ async def async_setup_entry(
             entities.extend(
                 GivEnergyNumberEntity(coordinator, description)
                 for description in AC_COUPLED_NUMBER_DESCRIPTIONS
+                if _include_number(description, inverter, clean)
+            )
+        elif _registers_writable(caps, THREE_PHASE_AC_LIMIT_REGISTERS):
+            inverter = coordinator.data.inverter
+            clean = not coordinator.last_partial_failures
+            entities.extend(
+                GivEnergyNumberEntity(coordinator, description)
+                for description in THREE_PHASE_AC_NUMBER_DESCRIPTIONS
                 if _include_number(description, inverter, clean)
             )
     async_add_entities(entities)

@@ -140,7 +140,7 @@ function entitiesFor(deviceId, serial, keys, prefix, omit, disabled) {
   });
 }
 
-// opts: { inverterSerial, batterySerials[], ems, acCoupled, smartLoad, areaPrefix,
+// opts: { inverterSerial, batterySerials[], ems, acCoupled, ratePairOnly, smartLoad, areaPrefix,
 //         extraInverterSerial }
 function makeHass(opts) {
   opts = opts || {};
@@ -173,6 +173,7 @@ function makeHass(opts) {
     let invKeys = INVERTER_KEYS.slice();
     if (opts.smartLoad !== false) invKeys = invKeys.concat(SMART_LOAD_KEYS);
     if (opts.acCoupled) invKeys = invKeys.concat(AC_COUPLED_KEYS);
+    else if (opts.ratePairOnly) invKeys = invKeys.concat(AC_COUPLED_KEYS.slice(2));
     entities.push.apply(
       entities,
       entitiesFor("dev_inv", invSerial, invKeys, prefix, opts.omitKeys, opts.disabledKeys)

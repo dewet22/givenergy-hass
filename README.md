@@ -336,6 +336,7 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Min Power Reserve | Number | 4–100 % |
+| Inverter Charge / Discharge Power Percentage | Number | 1–100 %, the inverter's charge/discharge power rate (0 is refused by the inverter). AC-coupled and All-in-One (HR313/314), and three-phase hybrid and AC (HR1110/1108) |
 | Battery Power Mode | Select | Export / Self Consumption |
 | Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499, Gen 2 hybrids and Gen 3 hybrids on ARM 316. On Gen 1, and on Gen 2 other than ARM 920, it's write-only: the inverter doesn't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |

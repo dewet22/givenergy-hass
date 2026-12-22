@@ -1198,11 +1198,18 @@
     });
 
     // AC-coupled controls exist only when the plant carries the HR(300-359) block
-    // (the integration creates these entities conditionally) - feature-detect.
-    if (a.inv("export_priority")) {
+    // (the integration creates these entities conditionally) - feature-detect. The
+    // charge/discharge rate pair also exists without that block (three-phase, a
+    // GAAA0014 Gateway), so show the card for any of them under a neutral title.
+    var acConfig = !!(a.inv("export_priority") || a.inv("enable_eps"));
+    if (
+      acConfig ||
+      a.inv("battery_charge_limit_ac") ||
+      a.inv("battery_discharge_limit_ac")
+    ) {
       cards.push({
         type: "entities",
-        title: "AC-Coupled",
+        title: acConfig ? "AC-Coupled" : "Inverter Power Rate",
         entities: cleanRows([
           row(a.inv("export_priority"), "Export Priority"),
           row(a.inv("enable_eps"), "EPS Enable"),
