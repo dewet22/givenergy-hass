@@ -268,6 +268,7 @@ Grouped by what they tell you. Every cumulative (kWh) sensor feeds the Energy da
 | Entity | Unit | Notes |
 |---|---|---|
 | Load Power | W | |
+| Load Power L1 / L2 / L3 | W | Three-phase only |
 | House Consumption Today | kWh | Derived: PV + grid import − grid export − AC charge |
 | AC Charge Today | kWh | Grid energy used to charge the battery |
 | Inverter Output Today / Total | kWh | |
@@ -329,6 +330,7 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Enable Charge | Switch | |
 | Enable Discharge | Switch | |
 | Charge Target SOC | Number | 4–100 % |
+| Charge / Discharge Slot 1 & 2 Target SOC | Number | All-in-One only — 4–100 %, the SOC at which that slot stops. Slot 2's targets are less certain: which time window they apply to hasn't been confirmed yet |
 | Battery SOC Reserve | Number | 4–100 % |
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
@@ -412,10 +414,10 @@ The upstream library makes ~180 inverter fields available; this integration inte
 - `enable_*` flags for low-level inverter behaviour (buzzer, RTC, BMS read, frequency derating, auto-judge battery type, …) — changing these from a UI toggle is rarely what you actually want
 - Battery calibration registers, voltage-adjust trims, low-voltage force-charge timers
 - Charge / discharge slots 3 - 10 (slots 1 and 2 cover typical Eco/Timed usage)
-- Per-slot SOC stops on an inverter's own schedule, including slots 1 and 2: only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.) The per-slot registers aren't yet in the library's write-safe set, so they can't be set from here (#319)
+- Per-slot SOC stops on inverters other than the All-in-One: the library allows those writes only where captures have confirmed them, so elsewhere only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
-- Per-phase load and the three-phase balance registers
+- The three-phase balance registers
 
 </details>
 

@@ -208,7 +208,7 @@ def test_single_phase_only_sensors_gated_on_three_phase():
 
 PER_PHASE_KEYS = {
     f"{field}{n}"
-    for field in ("p_meter_active_ac", "p_inverter_active_ac", "v_out_ac")
+    for field in ("p_meter_active_ac", "p_inverter_active_ac", "p_load_active_ac", "v_out_ac")
     for n in (1, 2, 3)
 } | {"i_ac2", "i_ac3"}
 
@@ -461,6 +461,7 @@ async def test_per_phase_sensors_on_three_phase(hass, mock_client, mock_config_e
     inv.p_meter_active_ac1, inv.p_meter_active_ac2, inv.p_meter_active_ac3 = 62, 0, -15
     inv.p_inverter_active_ac1, inv.p_inverter_active_ac2 = 397, 385
     inv.p_inverter_active_ac3 = 5
+    inv.p_load_active_ac1, inv.p_load_active_ac2, inv.p_load_active_ac3 = 335, 385, 20
     inv.v_out_ac1, inv.v_out_ac2, inv.v_out_ac3 = 247.4, 247.4, 245.9
     inv.i_ac2, inv.i_ac3 = 2.0, 0.9
 
@@ -472,6 +473,7 @@ async def test_per_phase_sensors_on_three_phase(hass, mock_client, mock_config_e
         "p_meter_active_ac1": ("62", "Grid Power L1"),
         "p_meter_active_ac3": ("-15", "Grid Power L3"),
         "p_inverter_active_ac2": ("385", "Inverter Output Power L2"),
+        "p_load_active_ac1": ("335", "Load Power L1"),
         "v_out_ac3": ("245.9", "Phase Voltage L3"),
         "i_ac3": ("0.9", "AC Output Current L3"),
     }

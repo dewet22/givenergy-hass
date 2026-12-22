@@ -215,3 +215,102 @@ async def test_dc_limits_present_on_hybrid_plant(hass, setup_integration):
     """Regression guard: the DC-coupled hybrid keeps its DC battery-limit controls."""
     _entity_id(hass, "SA1234G123_battery_charge_limit")
     _entity_id(hass, "SA1234G123_battery_discharge_limit")
+
+
+SLOT_TARGET_KEYS = [
+    f"{kind}_slot_{idx}_target_soc" for kind in ("charge", "discharge") for idx in (1, 2)
+]
+
+
+@pytest.mark.parametrize("key", SLOT_TARGET_KEYS)
+async def test_slot_target_soc_present_on_all_in_one(hass, mock_inverter, aio_setup, key):
+    """Per-slot SOC targets (#319) are created on the All-in-One, the only model the
+    library allows the write on."""
+    _entity_id(hass, f"SA1234G123_{key}")
+
+
+async def test_slot_target_soc_reads_slot_field(hass, mock_inverter, aio_setup):
+    mock_inverter.charge_target_soc_1 = 80
+    mock_inverter.discharge_target_soc_2 = 20
+    coordinator = hass.data[DOMAIN][aio_setup.entry_id]
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(_entity_id(hass, "SA1234G123_charge_slot_1_target_soc")).state == "80"
+    assert hass.states.get(_entity_id(hass, "SA1234G123_discharge_slot_2_target_soc")).state == "20"
+
+
+@pytest.mark.parametrize("key", SLOT_TARGET_KEYS)
+async def test_slot_target_soc_absent_on_hybrid(hass, setup_integration, key):
+    assert _maybe_entity_id(hass, f"SA1234G123_{key}") is None
+
+
+@pytest.mark.parametrize(
+    ("key", "method", "idx"),
+    [
+        ("charge_slot_1_target_soc", "set_charge_slot_target_soc", 1),
+        ("charge_slot_2_target_soc", "set_charge_slot_target_soc", 2),
+        ("discharge_slot_1_target_soc", "set_discharge_slot_target_soc", 1),
+        ("discharge_slot_2_target_soc", "set_discharge_slot_target_soc", 2),
+    ],
+)
+async def test_set_slot_target_soc_uses_inverter_method(
+    hass, mock_client, mock_inverter, aio_setup, key, method, idx
+):
+    """The write goes through the inverter model's method, which applies the slot map
+    and the library's model check, and its requests are sent as one command."""
+    from unittest.mock import MagicMock
+
+    requests = [object()]
+    setattr(mock_inverter, method, MagicMock(return_value=requests))
+    entity_id = _entity_id(hass, f"SA1234G123_{key}")
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": 75}, blocking=True
+    )
+    getattr(mock_inverter, method).assert_called_once_with(idx, 75)
+    mock_client.one_shot_command.assert_called_once_with(requests)
+
+
+async def test_set_slot_target_soc_refused_by_library_sends_nothing(
+    hass, mock_client, mock_inverter, aio_setup
+):
+    """If the library refuses the model, the write fails visibly and nothing is sent."""
+    from unittest.mock import MagicMock
+
+    from homeassistant.exceptions import HomeAssistantError
+
+    mock_inverter.set_charge_slot_target_soc = MagicMock(
+        side_effect=ValueError("Slot SOC targets are not supported on GEN4 inverters")
+    )
+    entity_id = _entity_id(hass, "SA1234G123_charge_slot_1_target_soc")
+    with pytest.raises(HomeAssistantError, match="not supported"):
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": entity_id, "value": 75}, blocking=True
+        )
+    mock_client.one_shot_command.assert_not_called()
+
+
+def test_slot_target_soc_gate_matches_library_capability():
+    """Creation follows the library's own has_slot_target_soc fact, so the entities
+    appear exactly where the write is allowed."""
+    from givenergy_modbus.model import manifest
+
+    allowed = {m for m in Model if manifest.has_capability("has_slot_target_soc", m)}
+    assert allowed == {Model.ALL_IN_ONE}
+
+
+async def test_set_slot_target_soc_refuses_fractional_value(
+    hass, mock_client, mock_inverter, aio_setup
+):
+    """A fractional automation input is refused, not truncated to a lower target."""
+    from unittest.mock import MagicMock
+
+    from homeassistant.exceptions import HomeAssistantError
+
+    mock_inverter.set_discharge_slot_target_soc = MagicMock(return_value=[object()])
+    entity_id = _entity_id(hass, "SA1234G123_discharge_slot_1_target_soc")
+    with pytest.raises(HomeAssistantError, match="whole percentage"):
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": entity_id, "value": 19.9}, blocking=True
+        )
+    mock_inverter.set_discharge_slot_target_soc.assert_not_called()
+    mock_client.one_shot_command.assert_not_called()

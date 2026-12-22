@@ -5,11 +5,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from givenergy_modbus.client import commands
+from givenergy_modbus.model import manifest
 from givenergy_modbus.model.ems import Ems
 from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -29,6 +31,9 @@ class GivEnergyNumberEntityDescription(NumberEntityDescription):
     # register isn't present on this device/firmware (e.g. HR313/314 on older
     # firmware). The control-side of the sensor skip_if_none (#207).
     skip_if_none: bool = False
+    # For writes the library builds from the inverter model (it needs the slot map
+    # and refuses unsupported models itself). Takes precedence over set_value_cmd.
+    inverter_cmd: Callable[[InverterModel, int], list] | None = None
 
 
 NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
@@ -170,6 +175,41 @@ AC_COUPLED_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
 )
 
 
+# --- All-in-One per-slot SOC targets (#319) ---
+
+# HR242/245 (charge) and HR272/275 (discharge): the SOC at which slot 1 or 2 stops.
+# The library allows the write only on models with AIO capture evidence and raises
+# ValueError on any other, so creation follows the same manifest fact. Slot 1's
+# targets pair unambiguously with the slot 1 times; which time window the slot 2
+# targets govern is not yet confirmed (the app shows a second pair of slot 2 times).
+
+
+def _inverter_getter(attr: str) -> Callable[[InverterModel], float | None]:
+    return lambda inv: getattr(inv, attr, None)
+
+
+def _slot_target_cmd(kind: str, idx: int) -> Callable[[InverterModel, int], list]:
+    return lambda inv, soc: getattr(inv, f"set_{kind}_slot_target_soc")(idx, soc)
+
+
+AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
+    GivEnergyNumberEntityDescription(
+        key=f"{kind}_slot_{idx}_target_soc",
+        name=f"{kind.title()} Slot {idx} Target SOC",
+        native_unit_of_measurement=PERCENTAGE,
+        native_min_value=4,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=_inverter_getter(f"{kind}_target_soc_{idx}"),
+        inverter_cmd=_slot_target_cmd(kind, idx),
+        entity_category=EntityCategory.CONFIG,
+    )
+    for kind in ("charge", "discharge")
+    for idx in (1, 2)
+)
+
+
 # --- EMS plant-level per-slot SoC targets (only created for EMS plants) ---
 
 
@@ -302,6 +342,11 @@ async def async_setup_entry(
         entities.extend(
             GivEnergyNumberEntity(coordinator, description) for description in descriptions
         )
+        if caps is not None and manifest.has_capability("has_slot_target_soc", caps.device_type):
+            entities.extend(
+                GivEnergyNumberEntity(coordinator, description)
+                for description in AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS
+            )
         if create_ac_pair:
             inverter = coordinator.data.inverter
             clean = not coordinator.last_partial_failures
@@ -340,7 +385,19 @@ class GivEnergyNumberEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], Numbe
         client = self.coordinator._client
         if client is None or not client.connected:
             return
-        await client.one_shot_command(self.entity_description.set_value_cmd(value))
+        description = self.entity_description
+        if description.inverter_cmd is not None:
+            # Refuse rather than truncate: HA accepts fractional set_value input even
+            # with step 1, and int() would silently lower a target (19.9 -> 19).
+            if not float(value).is_integer():
+                raise HomeAssistantError(f"{description.name} must be a whole percentage")
+            try:
+                requests = description.inverter_cmd(self.coordinator.data.inverter, int(value))
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
+        else:
+            requests = description.set_value_cmd(value)
+        await client.one_shot_command(requests)
         await self.coordinator.async_request_refresh()
 
 
