@@ -268,6 +268,7 @@ Grouped by what they tell you. Every cumulative (kWh) sensor feeds the Energy da
 | Entity | Unit | Notes |
 |---|---|---|
 | Load Power | W | |
+| Load Power L1 / L2 / L3 | W | Three-phase only |
 | House Consumption Today | kWh | Derived: PV + grid import − grid export − AC charge |
 | AC Charge Today | kWh | Grid energy used to charge the battery |
 | Inverter Output Today / Total | kWh | |
@@ -415,7 +416,7 @@ The upstream library makes ~180 inverter fields available; this integration inte
 - Per-slot SOC stops on an inverter's own schedule, including slots 1 and 2: only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.) The per-slot registers aren't yet in the library's write-safe set, so they can't be set from here (#319)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
-- Per-phase load and the three-phase balance registers
+- The three-phase balance registers
 
 </details>
 

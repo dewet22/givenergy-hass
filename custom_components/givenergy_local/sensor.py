@@ -366,6 +366,14 @@ PER_PHASE_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = tuple(
             (1, 2, 3),
         ),
         (
+            "p_load_active_ac",
+            "Load Power",
+            UnitOfPower.WATT,
+            SensorDeviceClass.POWER,
+            None,
+            (1, 2, 3),
+        ),
+        (
             "v_out_ac",
             "Phase Voltage",
             UnitOfElectricPotential.VOLT,
