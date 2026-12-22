@@ -82,6 +82,10 @@ class GivEnergyInverterSensorDescription(SensorEntityDescription):
     # The mirror: only created on three-phase inverters, gated on detected topology
     # (not on a None at setup, which a missed first read would make permanent).
     three_phase_only: bool = False
+    # Only created where the model exposes the AC-config block (HR300-359), gated on
+    # the capability rather than a decoded value: Gen 3 on ARM 316 reads that bank for
+    # battery pause (givenergy-modbus 2.16.0) without the rest of it being meaningful.
+    ac_config_block_only: bool = False
     # If True, the entity's native_value is clamped to never decrease within a
     # session. Use for computed TOTAL_INCREASING sensors whose source value can
     # transiently dip due to multi-register polling skew.
@@ -502,6 +506,7 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         value_fn=lambda inv: getattr(inv, "battery_nominal_power", None),
         skip_if_none=True,
+        ac_config_block_only=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     GivEnergyInverterSensorDescription(
@@ -511,6 +516,7 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         value_fn=lambda inv: getattr(inv, "battery_nominal_current", None),
         skip_if_none=True,
+        ac_config_block_only=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     GivEnergyInverterSensorDescription(
@@ -519,6 +525,7 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda inv: getattr(inv, "battery_max_charge_pct", None),
         skip_if_none=True,
+        ac_config_block_only=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     GivEnergyInverterSensorDescription(
@@ -2573,6 +2580,7 @@ def _include_inverter_sensor(
     is_three_phase: bool,
     is_aio: bool = False,
     is_ems: bool = False,
+    has_ac_config_block: bool = False,
 ) -> bool:
     """Whether to create an inverter sensor at setup.
 
@@ -2594,6 +2602,8 @@ def _include_inverter_sensor(
     if description.skip_if_aio and is_aio:
         return False
     if description.skip_if_ems and is_ems:
+        return False
+    if description.ac_config_block_only and not has_ac_config_block:
         return False
     if not description.skip_if_none:
         return True
@@ -2670,7 +2680,12 @@ async def async_setup_entry(
             GivEnergyInverterSensor(coordinator, description)
             for description in INVERTER_SENSORS
             if _include_inverter_sensor(
-                description, inverter, is_three_phase, is_aio, ems is not None
+                description,
+                inverter,
+                is_three_phase,
+                is_aio,
+                ems is not None,
+                has_ac_config_block=bool(capabilities and capabilities.has_ac_config_block),
             )
         )
 

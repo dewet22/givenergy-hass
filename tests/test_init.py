@@ -933,8 +933,9 @@ async def test_expose_recommended_entities_honours_custom_assistants_list(
 async def test_upgrade_removes_unreadable_control_rows(
     hass, mock_client, mock_plant, mock_inverter, mock_config_entry
 ):
-    """#207: on upgrade, orphaned rows for readability-gated controls whose register
-    reads None are removed pre-platform — suppressing creation alone leaves them."""
+    """#207: on upgrade, orphaned rows for gated controls are removed pre-platform —
+    suppressing creation alone leaves them. The pause rows go because the default
+    plant (coarse Model.HYBRID) can't write pause (givenergy-modbus 2.16.0)."""
     mock_inverter.battery_charge_limit_ac = None
     mock_inverter.battery_discharge_limit_ac = None
     mock_inverter.battery_pause_mode = None  # pause absent → mode + slots gated
@@ -969,6 +970,58 @@ async def test_upgrade_removes_unreadable_control_rows(
     assert not _present("datetime", "system_time")
     # A readable control is untouched.
     assert _present("select", "battery_power_mode")
+
+
+@pytest.mark.parametrize("model", [Model.ALL_IN_ONE, None])
+async def test_reconcile_keeps_pause_rows_where_writable_or_undetected(
+    hass, mock_client, mock_plant, mock_config_entry, model
+):
+    """Pause rows follow the write gate: kept on an All-in-One, which can write them,
+    and kept while capabilities are undetected rather than removed on a guess."""
+    from custom_components.givenergy_local import _reconcile_readability_gated_controls
+    from tests.conftest import plant_capabilities
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][mock_config_entry.entry_id]
+    coordinator.data.capabilities = plant_capabilities(model) if model else None
+    registry = er.async_get(hass)
+    keys = (
+        ("select", "battery_pause_mode"),
+        ("time", "battery_pause_slot_start"),
+        ("time", "battery_pause_slot_end"),
+    )
+    for domain, key in keys:
+        registry.async_get_or_create(
+            domain, DOMAIN, f"SA1234G123_{key}", config_entry=mock_config_entry
+        )
+
+    _reconcile_readability_gated_controls(hass, coordinator)
+
+    for domain, key in keys:
+        assert registry.async_get_entity_id(domain, DOMAIN, f"SA1234G123_{key}") is not None
+
+
+async def test_reconcile_removes_unwritable_pause_rows_on_partial_seed(
+    hass, mock_client, setup_integration
+):
+    """Pause rows follow the write gate, which depends only on capabilities, so a
+    partial seed (a timed-out battery read, say) doesn't keep unsupported rows."""
+    from custom_components.givenergy_local import _reconcile_readability_gated_controls
+
+    coordinator = hass.data[DOMAIN][setup_integration.entry_id]
+    coordinator.last_partial_failures = [object()]  # partial seed
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "time", DOMAIN, "SA1234G123_battery_pause_slot_start", config_entry=setup_integration
+    )
+
+    _reconcile_readability_gated_controls(hass, coordinator)
+
+    assert (
+        registry.async_get_entity_id("time", DOMAIN, "SA1234G123_battery_pause_slot_start") is None
+    )
 
 
 async def test_reconcile_keeps_controls_on_partial_seed(hass, mock_client, setup_integration):

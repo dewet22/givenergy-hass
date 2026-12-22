@@ -1,8 +1,11 @@
 """Tests for the GivEnergy Local time platform (charge/discharge + smart load slots)."""
 
+import pytest
+from givenergy_modbus.model.inverter import Model
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.givenergy_local.const import DOMAIN
+from tests.conftest import plant_capabilities
 
 
 def _entity_id(hass, unique_id: str) -> str:
@@ -70,8 +73,6 @@ async def test_all_time_slot_entities_created(hass, setup_integration):
         "discharge_slot_1_end",
         "discharge_slot_2_start",
         "discharge_slot_2_end",
-        "battery_pause_slot_start",
-        "battery_pause_slot_end",
         *[f"smart_load_slot_{i}_{ep}" for i in range(1, 11) for ep in ("start", "end")],
     ]
     for key in expected_keys:
@@ -80,18 +81,28 @@ async def test_all_time_slot_entities_created(hass, setup_integration):
         assert state is not None, f"Entity SA1234G123_{key} has no state"
 
 
-async def test_battery_pause_slot_absent_when_pause_unsupported(
-    hass, mock_client, mock_plant, mock_inverter, mock_config_entry
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "expected"),
+    [
+        (Model.ALL_IN_ONE, None, True),
+        (Model.HYBRID_GEN3, 316, True),
+        (Model.HYBRID_GEN3, 317, False),
+        (Model.AC, 300, False),  # AC writes the mode only (HR318), not the slot
+        (Model.HYBRID_GEN1, 449, False),  # likewise Gen 1
+        (Model.HYBRID, None, False),
+    ],
+)
+async def test_battery_pause_slot_follows_write_gate(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, expected
 ):
-    """#207/#208: firmware without battery pause (the pause-mode register reads None)
-    gets no pause-slot controls. They're gated on the mode register's presence, not
-    the decoded slot."""
-    mock_inverter.battery_pause_mode = None
+    """The pause slot needs HR319/320 writable, which the library allows only on the
+    All-in-One and Gen 3 on ARM 316 (givenergy-modbus 2.16.0)."""
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    assert _maybe_entity_id(hass, "SA1234G123_battery_pause_slot_start") is None
-    assert _maybe_entity_id(hass, "SA1234G123_battery_pause_slot_end") is None
+    for key in ("battery_pause_slot_start", "battery_pause_slot_end"):
+        assert (_maybe_entity_id(hass, f"SA1234G123_{key}") is not None) is expected, key
 
 
 async def test_battery_pause_slot_kept_when_slot_unset(
@@ -99,8 +110,8 @@ async def test_battery_pause_slot_kept_when_slot_unset(
 ):
     """#208 review: a valid-but-unset slot decodes to None (raw-60 sentinel) but the
     pause feature is present — the controls must stay so the user can set them."""
+    mock_plant.capabilities = plant_capabilities(Model.ALL_IN_ONE)
     mock_inverter.battery_pause_slot_1 = None  # unset slot decodes to None
-    # battery_pause_mode keeps its default (present) — the feature exists.
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -108,7 +119,7 @@ async def test_battery_pause_slot_kept_when_slot_unset(
     assert _maybe_entity_id(hass, "SA1234G123_battery_pause_slot_end") is not None
 
 
-async def test_set_battery_pause_slot_start_sends_command(hass, mock_client, setup_integration):
+async def test_set_battery_pause_slot_start_sends_command(hass, mock_client, aio_setup_integration):
     entity_id = _entity_id(hass, "SA1234G123_battery_pause_slot_start")
     await hass.services.async_call(
         "time", "set_value", {"entity_id": entity_id, "time": "14:00:00"}, blocking=True
@@ -116,7 +127,7 @@ async def test_set_battery_pause_slot_start_sends_command(hass, mock_client, set
     mock_client.one_shot_command.assert_called_once()
 
 
-async def test_set_battery_pause_slot_end_sends_command(hass, mock_client, setup_integration):
+async def test_set_battery_pause_slot_end_sends_command(hass, mock_client, aio_setup_integration):
     entity_id = _entity_id(hass, "SA1234G123_battery_pause_slot_end")
     await hass.services.async_call(
         "time", "set_value", {"entity_id": entity_id, "time": "15:00:00"}, blocking=True

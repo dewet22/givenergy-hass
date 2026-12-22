@@ -279,6 +279,29 @@ def mock_config_entry() -> MockConfigEntry:
     )
 
 
+def plant_capabilities(model: Model, arm_fw: int | None = None) -> PlantCapabilities:
+    """Single-phase plant capabilities for `model`, optionally at an ARM firmware."""
+    return PlantCapabilities(
+        device_type=model,
+        inverter_address=0x32,
+        meter_addresses=[],
+        lv_battery_addresses=[0x32],
+        bcu_stacks=[],
+        arm_firmware_version=arm_fw,
+    )
+
+
+@pytest.fixture
+async def aio_setup_integration(hass, mock_client, mock_plant, mock_config_entry):
+    """Set up the integration on a single-phase All-in-One, which can write battery
+    pause (mode and slot) and exposes the AC-config block."""
+    mock_plant.capabilities = plant_capabilities(Model.ALL_IN_ONE)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return mock_config_entry
+
+
 @pytest.fixture
 async def setup_integration(hass, mock_client, mock_config_entry):
     mock_config_entry.add_to_hass(hass)
