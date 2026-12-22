@@ -377,28 +377,38 @@ def _reconcile_readability_gated_controls(
     # of truth for "is this control's register present".
     from .datetime import SYSTEM_TIME_DESCRIPTION
     from .number import AC_COUPLED_NUMBER_DESCRIPTIONS, _include_number
-    from .select import SELECT_DESCRIPTIONS, _include_select
-    from .time import TIME_DESCRIPTIONS, _include_time
+    from .pause import pause_writable
+    from .select import SELECT_DESCRIPTIONS
+    from .time import TIME_DESCRIPTIONS
+
+    serial = coordinator.data.inverter_serial_number
+    registry = er.async_get(hass)
+    # Battery pause controls follow the library's write gate per model and firmware
+    # (givenergy-modbus 2.16.0), not readability, so a partial poll doesn't affect
+    # them. Leave their rows alone while capabilities are undetected rather than
+    # remove them on a guess.
+    caps = coordinator.data.capabilities
+    if caps is not None:
+        for select_desc in SELECT_DESCRIPTIONS:
+            if select_desc.pause_registers and not pause_writable(
+                caps, select_desc.pause_registers
+            ):
+                _remove_stale_control(registry, serial, "select", select_desc.key)
+        for time_desc in TIME_DESCRIPTIONS:
+            if time_desc.pause_registers and not pause_writable(caps, time_desc.pause_registers):
+                _remove_stale_control(registry, serial, "time", time_desc.key)
 
     # A partial seed poll serves last-good with last_partial_failures set, so a None
     # read may be a transient bank failure rather than structural absence. Removing
     # rows now would lose history/customisation and the controls until a reload —
-    # reconcile only on a clean seed (#208 review).
+    # reconcile the readability-gated controls only on a clean seed (#208 review).
     if coordinator.last_partial_failures:
         return
 
     inverter = coordinator.data.inverter
-    serial = coordinator.data.inverter_serial_number
-    registry = er.async_get(hass)
     for number_desc in AC_COUPLED_NUMBER_DESCRIPTIONS:
         if not _include_number(number_desc, inverter):
             _remove_stale_control(registry, serial, "number", number_desc.key)
-    for select_desc in SELECT_DESCRIPTIONS:
-        if not _include_select(select_desc, inverter):
-            _remove_stale_control(registry, serial, "select", select_desc.key)
-    for time_desc in TIME_DESCRIPTIONS:
-        if not _include_time(time_desc, inverter):
-            _remove_stale_control(registry, serial, "time", time_desc.key)
     # The System Time datetime (HR35-40) follows the same readability gate — remove
     # its row when the clock register is absent on this device/firmware (#219).
     if inverter.system_time is None:

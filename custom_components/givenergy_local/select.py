@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -17,19 +16,17 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_BATTERY_DATA_ONLY, DOMAIN
 from .coordinator import GivEnergyUpdateCoordinator, InverterModel
+from .pause import PAUSE_MODE_REGISTERS, pause_readable, pause_writable
 from .sensor import _device_kind
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
 class GivEnergySelectEntityDescription(SelectEntityDescription):
     current_option_fn: Callable[[InverterModel], str | None] = field(default=lambda _: None)
     select_option_cmd: Callable[[str], list] = field(default=lambda _: [])
-    # If True, the control isn't created when current_option_fn reads None at setup —
-    # the register isn't present on this device/firmware (e.g. battery pause mode,
-    # firmware-gated). The control-side of the sensor skip_if_none (#207).
-    skip_if_none: bool = False
+    # Battery pause registers this control writes. When set, the control is created
+    # only where the library allows writing all of them on this model and firmware.
+    pause_registers: frozenset[int] = frozenset()
 
 
 def _battery_power_mode_cmd(option: str) -> list:
@@ -78,7 +75,10 @@ SELECT_DESCRIPTIONS: tuple[GivEnergySelectEntityDescription, ...] = (
         options=list(_PAUSE_MODE_BY_LABEL.keys()),
         current_option_fn=_battery_pause_current_option,
         select_option_cmd=_battery_pause_mode_cmd,
-        skip_if_none=True,  # battery pause is firmware-gated (#207)
+        # Write-gated per model/firmware (givenergy-modbus 2.16.0). On Gen 1 the mode
+        # is writable but its HR300 bank can't be read, so it's write-only: the
+        # current option shows as unknown (see current_option).
+        pause_registers=PAUSE_MODE_REGISTERS,
         entity_category=EntityCategory.CONFIG,
     ),
 )
@@ -118,35 +118,6 @@ AC_COUPLED_SELECT_DESCRIPTIONS: tuple[GivEnergySelectEntityDescription, ...] = (
 )
 
 
-def _include_select(
-    description: GivEnergySelectEntityDescription, inverter: InverterModel, clean: bool = True
-) -> bool:
-    """Whether to create a select control at setup (#207).
-
-    A skip_if_none control is dropped when its register reads None — absent on this
-    device/firmware (e.g. battery pause mode on firmware without it). Guarded so a
-    raising accessor skips just that control, not the whole platform.
-    """
-    if not description.skip_if_none:
-        return True
-    # On a partial seed poll a None may be a transient bank failure, not structural
-    # absence — keep the control so a later clean poll recovers it (#208 review).
-    if not clean:
-        return True
-    try:
-        value = description.current_option_fn(inverter)
-    except Exception:  # noqa: BLE001
-        _LOGGER.warning("Skipping select %s: current_option_fn raised at setup", description.key)
-        return False
-    if value is None:
-        # Expected: the register isn't present on this device/firmware. DEBUG, not
-        # WARNING — this is the gate working as designed and recurs every restart,
-        # unlike the duplicate/garbled anomalies that warrant a warning.
-        _LOGGER.debug("Skipping select %s: register reads None at setup", description.key)
-        return False
-    return True
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -164,14 +135,12 @@ async def async_setup_entry(
     if coordinator.data.ems is None:
         # Inverter-level selects (battery power/pause mode) are redundant on an EMS
         # plant (#201); there are no EMS-specific selects, so the controller gets none.
-        inverter = coordinator.data.inverter
-        clean = not coordinator.last_partial_failures
+        caps = coordinator.data.capabilities
         entities.extend(
             GivEnergySelectEntity(coordinator, description)
             for description in SELECT_DESCRIPTIONS
-            if _include_select(description, inverter, clean)
+            if not description.pause_registers or pause_writable(caps, description.pause_registers)
         )
-        caps = coordinator.data.capabilities
         if caps is not None and caps.has_ac_config_block and not caps.is_three_phase:
             entities.extend(
                 GivEnergySelectEntity(coordinator, description)
@@ -209,6 +178,10 @@ class GivEnergySelectEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], Selec
 
     @property
     def current_option(self) -> str | None:
+        if self.entity_description.pause_registers and not pause_readable(
+            self.coordinator.data.capabilities
+        ):
+            return None  # write-only (Gen 1): don't present a cached write echo as state
         return self.entity_description.current_option_fn(self.coordinator.data.inverter)
 
     async def async_select_option(self, option: str) -> None:

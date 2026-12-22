@@ -336,10 +336,10 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Min Power Reserve | Number | 4–100 % |
 | Battery Power Mode | Select | Export / Self Consumption |
-| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both |
+| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499 and Gen 3 hybrids on ARM 316. On Gen 1 it's write-only: the inverter can't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |
 | Discharge Slot 1 & 2 Start / End | Time | |
-| Battery Pause Slot Start / End | Time | Active window for the pause mode above |
+| Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One and Gen 3 hybrids on ARM 316 only |
 
 ### Battery device(s)
 

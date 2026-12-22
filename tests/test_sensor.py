@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from givenergy_modbus.model.inverter import Model
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -27,6 +28,7 @@ from custom_components.givenergy_local.sensor import (
     GivEnergyInverterSensorDescription,
     _include_inverter_sensor,
 )
+from tests.conftest import plant_capabilities
 
 
 def _inverter_desc(key: str):
@@ -304,6 +306,9 @@ async def test_expected_sensor_count(hass, setup_integration):
         + len(COORDINATOR_SENSORS)
         - 4
         - len(PER_PHASE_KEYS)
+        # The three HR300 nameplate sensors need the AC-config block, which the
+        # default (coarse Model.HYBRID) plant doesn't expose.
+        - 3
     )
     assert len(sensors) == expected
 
@@ -955,7 +960,7 @@ async def test_pv_direct_today_absent_when_field_missing(hass, mock_client, mock
     assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_e_pv_direct_today") is None
 
 
-async def test_battery_nominal_sensors_created(hass, setup_integration):
+async def test_battery_nominal_sensors_created(hass, aio_setup_integration):
     """Battery topology nameplate (HR308-310, givenergy-modbus 2.6.0) surfaces as
     diagnostic sensors with power (W), current (A), and percentage units."""
     power = hass.states.get(_entity_id(hass, "sensor", "SA1234G123_battery_nominal_power"))
@@ -973,11 +978,28 @@ async def test_battery_nominal_sensors_created(hass, setup_integration):
     assert pct.attributes["unit_of_measurement"] == "%"
 
 
+@pytest.mark.parametrize(("model", "arm_fw"), [(Model.HYBRID, None), (Model.HYBRID_GEN3, 316)])
+async def test_battery_nominal_sensors_need_ac_config_block(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw
+):
+    """The nameplate sensors are gated on has_ac_config_block, not on a decoded value:
+    Gen 3 on ARM 316 reads the HR300 bank for battery pause (givenergy-modbus 2.16.0)
+    without the rest of that bank being meaningful there."""
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    for key in ("battery_nominal_power", "battery_nominal_current", "battery_max_charge_pct"):
+        assert registry.async_get_entity_id("sensor", DOMAIN, f"SA1234G123_{key}") is None
+
+
 async def test_battery_nominal_sensors_absent_when_field_missing(
-    hass, mock_client, mock_config_entry
+    hass, mock_client, mock_plant, mock_config_entry
 ):
     """Inverters that don't decode the HR300 block return None; skip_if_none must drop
     the sensors rather than orphan them as unavailable."""
+    mock_plant.capabilities = plant_capabilities(Model.ALL_IN_ONE)
     inv = mock_client.plant.inverter
     inv.battery_nominal_power = None
     inv.battery_nominal_current = None

@@ -7,6 +7,7 @@ from givenergy_modbus.model.plant import PlantCapabilities
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.givenergy_local.const import DOMAIN
+from tests.conftest import plant_capabilities
 
 
 def _entity_id(hass, unique_id: str) -> str:
@@ -52,12 +53,12 @@ async def test_select_self_consumption_sends_command(hass, mock_client, setup_in
     mock_client.one_shot_command.assert_called_once()
 
 
-async def test_battery_pause_mode_initial_option(hass, setup_integration):
+async def test_battery_pause_mode_initial_option(hass, aio_setup_integration):
     state = hass.states.get(_entity_id(hass, "SA1234G123_battery_pause_mode"))
     assert state.state == "Disabled"
 
 
-async def test_battery_pause_mode_options(hass, setup_integration):
+async def test_battery_pause_mode_options(hass, aio_setup_integration):
     state = hass.states.get(_entity_id(hass, "SA1234G123_battery_pause_mode"))
     assert set(state.attributes["options"]) == {
         "Disabled",
@@ -67,18 +68,67 @@ async def test_battery_pause_mode_options(hass, setup_integration):
     }
 
 
-async def test_battery_pause_mode_absent_when_register_unreadable(
+async def test_battery_pause_mode_absent_where_not_writable(hass, setup_integration):
+    """The pause mode follows the library's write gate, not readability: the default
+    plant (coarse Model.HYBRID) has no write evidence, so no control even though the
+    register decodes a value."""
+    assert _maybe_entity_id(hass, "SA1234G123_battery_pause_mode") is None
+
+
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "expected"),
+    [
+        (Model.ALL_IN_ONE, None, True),
+        (Model.AC, 200, True),
+        (Model.AC, 199, False),
+        (Model.HYBRID_GEN1, 187, True),
+        (Model.HYBRID_GEN1, 499, True),
+        (Model.HYBRID_GEN1, 500, False),
+        (Model.HYBRID_GEN1, None, False),  # firmware unknown: fail closed
+        (Model.HYBRID_GEN3, 316, True),
+        (Model.HYBRID_GEN3, 315, False),
+        (Model.HYBRID_GEN2, 920, False),
+    ],
+)
+async def test_battery_pause_mode_follows_write_gate(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, expected
+):
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    present = _maybe_entity_id(hass, "SA1234G123_battery_pause_mode") is not None
+    assert present is expected
+
+
+async def test_battery_pause_mode_write_only_on_gen1(
     hass, mock_client, mock_plant, mock_inverter, mock_config_entry
 ):
-    """#207: firmware without battery pause (it reads None) gets no pause-mode control."""
+    """Gen 1 can write the pause mode but can't read its HR300 bank back: the control
+    exists, shows unknown, and still sends the write. The library caches the write's
+    echo in HR318, which must not surface as the current state."""
+    mock_plant.capabilities = plant_capabilities(Model.HYBRID_GEN1, 449)
     mock_inverter.battery_pause_mode = None
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    assert _maybe_entity_id(hass, "SA1234G123_battery_pause_mode") is None
+    entity_id = _entity_id(hass, "SA1234G123_battery_pause_mode")
+    assert hass.states.get(entity_id).state == "unknown"
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": entity_id, "option": "Pause Charge"},
+        blocking=True,
+    )
+    mock_client.one_shot_command.assert_called_once()
+    mock_inverter.battery_pause_mode = 1  # the cached write echo
+    coordinator = hass.data[DOMAIN][mock_config_entry.entry_id]
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unknown"
 
 
-async def test_select_pause_both_sends_command(hass, mock_client, setup_integration):
+async def test_select_pause_both_sends_command(hass, mock_client, aio_setup_integration):
     entity_id = _entity_id(hass, "SA1234G123_battery_pause_mode")
     await hass.services.async_call(
         "select",
