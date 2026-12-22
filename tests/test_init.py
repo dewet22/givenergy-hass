@@ -1052,6 +1052,46 @@ async def test_upgrade_removes_retired_battery_discharge_year(
     assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_e_discharge_year") is None
 
 
+async def test_upgrade_removes_grid_power_phase_1_on_three_phase(
+    hass, mock_client, mock_plant, mock_inverter, mock_config_entry
+):
+    """#328: Grid Power Phase 1 reads IR24, which is all zeros on three-phase
+    firmware, so it is now single-phase only; an upgraded three-phase entry's row
+    is removed rather than left dead beside Grid Power L1."""
+    from givenergy_modbus.model.inverter import Model
+    from givenergy_modbus.model.plant import PlantCapabilities
+
+    mock_client.plant.capabilities = PlantCapabilities(
+        device_type=Model.HYBRID_3PH,
+        inverter_address=0x32,
+        meter_addresses=[],
+        lv_battery_addresses=[0x32],
+        bcu_stacks=[],
+    )
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "sensor", DOMAIN, "SA1234G123_p_grid_out_ph1", config_entry=mock_config_entry
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_p_grid_out_ph1") is None
+    assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_p_meter_active_ac1")
+
+
+async def test_grid_power_phase_1_kept_on_single_phase(
+    hass, mock_client, mock_plant, mock_inverter, mock_config_entry
+):
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_p_grid_out_ph1")
+
+
 async def test_dc_limit_rows_retained_on_hybrid(
     hass, mock_client, mock_plant, mock_inverter, mock_config_entry
 ):
