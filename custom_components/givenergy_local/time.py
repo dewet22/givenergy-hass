@@ -7,6 +7,7 @@ from datetime import time as dt_time
 from givenergy_modbus.client import commands
 from givenergy_modbus.model import TimeSlot
 from givenergy_modbus.model.ems import Ems
+from givenergy_modbus.model.slot_map import SlotMap
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
@@ -17,7 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_BATTERY_DATA_ONLY, DOMAIN
 from .coordinator import GivEnergyUpdateCoordinator, InverterModel
-from .pause import PAUSE_SLOT_REGISTERS, pause_writable
+from .pause import PAUSE_SLOT_REGISTERS, pause_readable, pause_writable
 from .sensor import _device_kind
 
 
@@ -182,6 +183,47 @@ SMART_LOAD_TIME_DESCRIPTIONS: tuple[GivEnergyTimeEntityDescription, ...] = (
 )
 
 
+def _inverter_slot_getter(attr: str) -> Callable[[InverterModel], TimeSlot | None]:
+    return lambda inv: getattr(inv, attr, None)
+
+
+def _slot_map_setter(
+    cmd: Callable[[int, dt_time | None, SlotMap], list], idx: int
+) -> Callable[[dt_time, InverterModel], list]:
+    return lambda value, inv: cmd(idx, value, inv.slot_map)
+
+
+def _extended_slot_time_descriptions() -> tuple[GivEnergyTimeEntityDescription, ...]:
+    """Charge/discharge slots 3-10 on 10-slot models (HR 246-299).
+
+    Created only where the library reports the extended slot map, which it also uses
+    to route the writes. Disabled by default: slots 1 and 2 cover typical use, and
+    32 extra controls would otherwise crowd every 10-slot install.
+    """
+    descriptions: list[GivEnergyTimeEntityDescription] = []
+    for kind in ("charge", "discharge"):
+        for idx in range(3, 11):
+            for endpoint, is_start in (("start", True), ("end", False)):
+                cmd = getattr(commands, f"set_{kind}_slot_{endpoint}")
+                descriptions.append(
+                    GivEnergyTimeEntityDescription(
+                        key=f"{kind}_slot_{idx}_{endpoint}",
+                        name=f"{kind.title()} Slot {idx} {endpoint.title()}",
+                        slot_fn=_inverter_slot_getter(f"{kind}_slot_{idx}"),
+                        is_start=is_start,
+                        setter_fn=_slot_map_setter(cmd, idx),
+                        entity_category=EntityCategory.CONFIG,
+                        entity_registry_enabled_default=False,
+                    )
+                )
+    return tuple(descriptions)
+
+
+EXTENDED_SLOT_TIME_DESCRIPTIONS: tuple[GivEnergyTimeEntityDescription, ...] = (
+    _extended_slot_time_descriptions()
+)
+
+
 def _ems_time_descriptions() -> tuple[GivEnergyEmsTimeEntityDescription, ...]:
     """Start/end time entities for EMS charge, discharge & export slots 1-3."""
     descriptions: list[GivEnergyEmsTimeEntityDescription] = []
@@ -243,6 +285,13 @@ async def async_setup_entry(
             GivEnergyTimeEntity(coordinator, description)
             for description in SMART_LOAD_TIME_DESCRIPTIONS
         )
+        # Not on three-phase: no read-back of HR(240,60) there. ALL_IN_ONE_HYBRID
+        # reports both flags, so has_extended_slots alone isn't enough.
+        if caps is not None and caps.has_extended_slots and not caps.is_three_phase:
+            entities.extend(
+                GivEnergyTimeEntity(coordinator, description)
+                for description in EXTENDED_SLOT_TIME_DESCRIPTIONS
+            )
     async_add_entities(entities)
 
 
@@ -267,6 +316,10 @@ class GivEnergyTimeEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], TimeEnt
 
     @property
     def native_value(self) -> dt_time | None:
+        if self.entity_description.pause_registers and not pause_readable(
+            self.coordinator.data.capabilities
+        ):
+            return None  # write-only (Gen 2 off ARM 920): don't present a cached write echo
         slot = self.entity_description.slot_fn(self.coordinator.data.inverter)
         if slot is None:
             return None

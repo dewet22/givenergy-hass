@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from givenergy_modbus.client import commands
 from givenergy_modbus.model import manifest
 from givenergy_modbus.model.ems import Ems
+from givenergy_modbus.model.plant import PlantCapabilities
 from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower
@@ -175,13 +176,38 @@ AC_COUPLED_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
 )
 
 
-# --- All-in-One per-slot SOC targets (#319) ---
+# Three-phase homes of the AC pair: HR1110 (charge) / HR1108 (discharge), which the
+# three-phase model already decodes as battery_charge_limit_ac / _discharge_limit_ac
+# (givenergy-modbus 2.18.0). Same keys as the single-phase pair: the two are mutually
+# exclusive, and both are the inverter's charge/discharge power rate.
+THREE_PHASE_AC_LIMIT_REGISTERS = frozenset({1108, 1110})
+GATEWAY_RATE_REGISTERS = frozenset({313, 314})
+THREE_PHASE_AC_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
+    replace(
+        AC_COUPLED_NUMBER_DESCRIPTIONS[0],
+        set_value_cmd=lambda v: commands.set_battery_charge_limit_ac_3ph(int(v)),
+    ),
+    replace(
+        AC_COUPLED_NUMBER_DESCRIPTIONS[1],
+        set_value_cmd=lambda v: commands.set_battery_discharge_limit_ac_3ph(int(v)),
+    ),
+)
+
+
+def _registers_writable(caps: PlantCapabilities | None, registers: frozenset[int]) -> bool:
+    """True when the library allows writing every register in `registers` on this plant."""
+    if caps is None:
+        return False
+    return registers <= manifest.write_safe_registers(caps.device_type, caps.arm_firmware_version)
+
+
+# --- Per-slot SOC targets (#319) ---
 
 # HR242/245 (charge) and HR272/275 (discharge): the SOC at which slot 1 or 2 stops.
-# The library allows the write only on models with AIO capture evidence and raises
-# ValueError on any other, so creation follows the same manifest fact. Slot 1's
-# targets pair unambiguously with the slot 1 times; which time window the slot 2
-# targets govern is not yet confirmed (the app shows a second pair of slot 2 times).
+# The library allows the write per model and ARM firmware and raises ValueError
+# elsewhere, so creation follows the same manifest fact. Charge slot 2's window is
+# HR243/244 on these 10-slot models (givenergy-modbus 2.17.0); which window the
+# discharge slot 2 target governs is still open (modbus #451).
 
 
 def _inverter_getter(attr: str) -> Callable[[InverterModel], float | None]:
@@ -192,7 +218,7 @@ def _slot_target_cmd(kind: str, idx: int) -> Callable[[InverterModel, int], list
     return lambda inv, soc: getattr(inv, f"set_{kind}_slot_target_soc")(idx, soc)
 
 
-AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
+SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
     GivEnergyNumberEntityDescription(
         key=f"{kind}_slot_{idx}_target_soc",
         name=f"{kind.title()} Slot {idx} Target SOC",
@@ -207,6 +233,27 @@ AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...
     )
     for kind in ("charge", "discharge")
     for idx in (1, 2)
+)
+
+# Slots 3-10 on single-phase 10-slot models, alongside the slot 3-10 times and like
+# them disabled by default. Three-phase allows the write but has no slots 3-10
+# times exposed and no read-back (HR(240,60) isn't polled there), so it's left out.
+EXTENDED_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
+    GivEnergyNumberEntityDescription(
+        key=f"{kind}_slot_{idx}_target_soc",
+        name=f"{kind.title()} Slot {idx} Target SOC",
+        native_unit_of_measurement=PERCENTAGE,
+        native_min_value=4,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=_inverter_getter(f"{kind}_target_soc_{idx}"),
+        inverter_cmd=_slot_target_cmd(kind, idx),
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+    )
+    for kind in ("charge", "discharge")
+    for idx in range(3, 11)
 )
 
 
@@ -267,6 +314,20 @@ EMS_NUMBER_DESCRIPTIONS: tuple[GivEnergyEmsNumberEntityDescription, ...] = (
         set_value_cmd=lambda v: commands.set_ems_export_power_limit(int(v)),
         entity_category=EntityCategory.CONFIG,
     ),
+    GivEnergyEmsNumberEntityDescription(
+        # HR2073, "EV Charger Fast Charge Amount" in the GivEnergy app (givenergy-modbus
+        # 2.18.0). The 0-22000 W bound is the library's, taken from GivTCP.
+        key="ems_car_charge_boost",
+        name="EMS Car Charge Boost",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        native_min_value=0,
+        native_max_value=22000,
+        native_step=100,
+        mode=NumberMode.BOX,
+        value_fn=lambda ems: ems.car_charge_boost,
+        set_value_cmd=lambda v: commands.set_car_charge_boost(int(v)),
+        entity_category=EntityCategory.CONFIG,
+    ),
 )
 
 
@@ -310,8 +371,19 @@ async def async_setup_entry(
         # Battery-data-only (#95): this unit's controls are owned by its Gateway.
         return
     if coordinator.data.gateway is not None:
-        # Gateway plant (#194): no validated write surface yet — the HR config
-        # block reads plausibly but writing through a Gateway is untested.
+        # Gateway plant (#194): no validated write surface beyond the charge/discharge
+        # rate pair, which the library admits on GAAA0014 from captures of GivTCP
+        # writing HR313/314 at the Gateway (givenergy-modbus 2.18.0). Nothing else is
+        # created on a Gateway.
+        caps = coordinator.data.capabilities
+        if _registers_writable(caps, GATEWAY_RATE_REGISTERS):
+            inverter = coordinator.data.inverter
+            clean = not coordinator.last_partial_failures
+            async_add_entities(
+                GivEnergyNumberEntity(coordinator, description)
+                for description in AC_COUPLED_NUMBER_DESCRIPTIONS
+                if _include_number(description, inverter, clean)
+            )
         return
     entities: list[NumberEntity] = []
     if coordinator.data.ems is not None:
@@ -342,17 +414,32 @@ async def async_setup_entry(
         entities.extend(
             GivEnergyNumberEntity(coordinator, description) for description in descriptions
         )
-        if caps is not None and manifest.has_capability("has_slot_target_soc", caps.device_type):
+        if caps is not None and manifest.has_capability(
+            "has_slot_target_soc", caps.device_type, caps.arm_firmware_version
+        ):
             entities.extend(
                 GivEnergyNumberEntity(coordinator, description)
-                for description in AIO_SLOT_TARGET_NUMBER_DESCRIPTIONS
+                for description in SLOT_TARGET_NUMBER_DESCRIPTIONS
             )
+            if caps.has_extended_slots and not caps.is_three_phase:
+                entities.extend(
+                    GivEnergyNumberEntity(coordinator, description)
+                    for description in EXTENDED_SLOT_TARGET_NUMBER_DESCRIPTIONS
+                )
         if create_ac_pair:
             inverter = coordinator.data.inverter
             clean = not coordinator.last_partial_failures
             entities.extend(
                 GivEnergyNumberEntity(coordinator, description)
                 for description in AC_COUPLED_NUMBER_DESCRIPTIONS
+                if _include_number(description, inverter, clean)
+            )
+        elif _registers_writable(caps, THREE_PHASE_AC_LIMIT_REGISTERS):
+            inverter = coordinator.data.inverter
+            clean = not coordinator.last_partial_failures
+            entities.extend(
+                GivEnergyNumberEntity(coordinator, description)
+                for description in THREE_PHASE_AC_NUMBER_DESCRIPTIONS
                 if _include_number(description, inverter, clean)
             )
     async_add_entities(entities)
@@ -379,6 +466,13 @@ class GivEnergyNumberEntity(CoordinatorEntity[GivEnergyUpdateCoordinator], Numbe
 
     @property
     def native_value(self) -> float | None:
+        caps = self.coordinator.data.capabilities
+        if self.entity_description.inverter_cmd is not None and (
+            caps is not None and caps.is_three_phase
+        ):
+            # Slot targets are write-only on three-phase: HR(240,60) isn't polled
+            # there, so a value would only be the cached echo of the last write.
+            return None
         return self.entity_description.value_fn(self.coordinator.data.inverter)
 
     async def async_set_native_value(self, value: float) -> None:

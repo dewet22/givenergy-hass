@@ -294,8 +294,34 @@ def test_slot_target_soc_gate_matches_library_capability():
     appear exactly where the write is allowed."""
     from givenergy_modbus.model import manifest
 
-    allowed = {m for m in Model if manifest.has_capability("has_slot_target_soc", m)}
-    assert allowed == {Model.ALL_IN_ONE}
+    assert manifest.has_capability("has_slot_target_soc", Model.ALL_IN_ONE)
+    assert not manifest.has_capability("has_slot_target_soc", Model.HYBRID_GEN2, 920)
+
+
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "expected"),
+    [
+        (Model.ALL_IN_ONE, None, True),
+        (Model.HYBRID_GEN4, None, True),
+        (Model.HYBRID_GEN3, 303, True),
+        (Model.HYBRID_GEN3, 302, False),  # firmware-gated: fails closed at or below 302
+        (Model.HYBRID_GEN3, None, False),
+        (Model.HYBRID_GEN2, 920, False),
+    ],
+)
+async def test_slot_target_soc_follows_model_and_firmware(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, expected
+):
+    """The gate passes the ARM firmware, so firmware-gated models (Gen 3 above ARM
+    302) get the targets rather than failing closed."""
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    present = _maybe_entity_id(hass, "SA1234G123_charge_slot_1_target_soc") is not None
+    assert present is expected
 
 
 async def test_set_slot_target_soc_refuses_fractional_value(
@@ -314,3 +340,98 @@ async def test_set_slot_target_soc_refuses_fractional_value(
         )
     mock_inverter.set_discharge_slot_target_soc.assert_not_called()
     mock_client.one_shot_command.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "slot_3", "slot_1"),
+    [
+        (Model.ALL_IN_ONE, None, True, True),
+        (Model.HYBRID_GEN3, 303, True, True),
+        (Model.HYBRID_3PH, None, False, True),  # slots 1-2 only, write-only
+    ],
+)
+async def test_extended_slot_targets_on_ten_slot_models(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, slot_3, slot_1
+):
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    slot_3_id = registry.async_get_entity_id(
+        "number", DOMAIN, "SA1234G123_discharge_slot_3_target_soc"
+    )
+    assert (slot_3_id is not None) is slot_3
+    if slot_3_id is not None:
+        assert registry.async_get(slot_3_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert (_maybe_entity_id(hass, "SA1234G123_charge_slot_1_target_soc") is not None) is slot_1
+
+
+async def test_slot_targets_write_only_on_three_phase(
+    hass, mock_client, mock_plant, mock_inverter, mock_config_entry
+):
+    """HR(240,60) isn't polled on three-phase, so a value would be the cached echo of
+    the last write: the target shows unknown while the write still goes out."""
+    from unittest.mock import MagicMock
+
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(Model.HYBRID_3PH)
+    mock_inverter.charge_target_soc_1 = 80  # stands in for the cached echo
+    mock_inverter.set_charge_slot_target_soc = MagicMock(return_value=[object()])
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = _entity_id(hass, "SA1234G123_charge_slot_1_target_soc")
+    assert hass.states.get(entity_id).state == "unknown"
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": 60}, blocking=True
+    )
+    mock_inverter.set_charge_slot_target_soc.assert_called_once_with(1, 60)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (Model.HYBRID_3PH, True),
+        (Model.AC_3PH, True),
+        (Model.ALL_IN_ONE_HYBRID, False),  # keeps the control at HR313/314; unverified
+        (Model.HYBRID, False),
+    ],
+)
+async def test_three_phase_ac_pair_follows_write_gate(
+    hass, mock_client, mock_plant, mock_config_entry, model, expected
+):
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(model)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    for key in ("battery_charge_limit_ac", "battery_discharge_limit_ac"):
+        assert (_maybe_entity_id(hass, f"SA1234G123_{key}") is not None) is expected, key
+
+
+async def test_three_phase_ac_pair_writes_hr1110_and_hr1108(
+    hass, mock_client, mock_plant, mock_config_entry
+):
+    from tests.conftest import plant_capabilities
+
+    mock_plant.capabilities = plant_capabilities(Model.HYBRID_3PH)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    written = []
+    for key in ("battery_charge_limit_ac", "battery_discharge_limit_ac"):
+        mock_client.one_shot_command.reset_mock()
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": _entity_id(hass, f"SA1234G123_{key}"), "value": 40},
+            blocking=True,
+        )
+        (request,) = mock_client.one_shot_command.call_args[0][0]
+        written.append((request.register, request.value))
+    assert written == [(1110, 40), (1108, 40)]

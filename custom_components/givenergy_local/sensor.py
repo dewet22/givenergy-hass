@@ -203,6 +203,11 @@ class GivEnergyManagedInverterSensorDescription(SensorEntityDescription):
 @dataclass(frozen=True, kw_only=True)
 class GivEnergyEmsSensorDescription(SensorEntityDescription):
     value_fn: Callable[[Ems], Any] = field(default=lambda _: None)
+    # The Ems field read, when it's backed by input registers whose age should gate
+    # availability (#152). Set for the IR(0-59) counters, which the library doesn't
+    # poll on an EMS: they arrive only as relayed cloud reads, so they can go stale
+    # while the coordinator stays healthy.
+    source_field: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -750,6 +755,9 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda inv: inv.e_battery_throughput,
+        # On an EMS controller this register is the plant's inverter output, not
+        # what the name says (givenergy-modbus 2.18.0); EMS Inverter Output carries it.
+        skip_if_ems=True,
     ),
     # --- Grid ---
     GivEnergyInverterSensorDescription(
@@ -1061,6 +1069,9 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda inv: inv.e_pv_generation_today,
         skip_if_none=True,
+        # On an EMS controller this register is the plant's inverter output, not
+        # what the name says (givenergy-modbus 2.18.0); EMS Inverter Output carries it.
+        skip_if_ems=True,
     ),
     GivEnergyInverterSensorDescription(
         key="e_pv_generation_total",
@@ -1070,6 +1081,9 @@ INVERTER_SENSORS: tuple[GivEnergyInverterSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda inv: inv.e_pv_generation_total,
         skip_if_none=True,
+        # On an EMS controller this register is the plant's inverter output, not
+        # what the name says (givenergy-modbus 2.18.0); EMS Inverter Output carries it.
+        skip_if_ems=True,
     ),
     GivEnergyInverterSensorDescription(
         # The honest home of IR44/45-46 on Model.AC / Model.ALL_IN_ONE (2.10.0
@@ -1954,6 +1968,28 @@ EMS_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY_STORAGE,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_ems_attr("remaining_battery_wh"),
+    ),
+    # IR(0-59) plant counters (givenergy-modbus 2.18.0). The grid and generation ones
+    # already surface through the controller's inverter sensors (same layout); only
+    # inverter output needs its own entity, as the inverter layout misnames it there.
+    # Keys avoid "e_inverter_out_*", which an old unique_id rename would hijack.
+    GivEnergyEmsSensorDescription(
+        key="ems_inverter_output_today",
+        name="EMS Inverter Output Today",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=_ems_attr("e_inverter_out_day"),
+        source_field="e_inverter_out_day",
+    ),
+    GivEnergyEmsSensorDescription(
+        key="ems_inverter_output_total",
+        name="EMS Inverter Output Total",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=_ems_attr("e_inverter_out_total"),
+        source_field="e_inverter_out_total",
     ),
 )
 
@@ -3564,7 +3600,7 @@ class GivEnergyManagedInverterSensor(CoordinatorEntity[GivEnergyUpdateCoordinato
         return self.entity_description.value_fn(summary)
 
 
-class GivEnergyEmsSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], SensorEntity):
+class GivEnergyEmsSensor(_StaleIRGate, CoordinatorEntity[GivEnergyUpdateCoordinator], SensorEntity):
     """Plant-level telemetry sensor for an EMS controller (device 0x11).
 
     On an EMS plant the 0x11 device is the controller, not an inverter, so its
@@ -3596,10 +3632,21 @@ class GivEnergyEmsSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], SensorEn
             sw_version=coordinator.data.inverter.firmware_version,
             serial_number=serial,
         )
+        if description.source_field is not None:
+            self._init_stale_gate(coordinator, Ems, description.source_field)
+        else:
+            self._source_ir_registers = ()
 
     @property
     def available(self) -> bool:
-        return super().available and self.coordinator.data.ems is not None
+        if not (super().available and self.coordinator.data.ems is not None):
+            return False
+        if not self._source_ir_registers:
+            return True
+        capabilities = self.coordinator.data.capabilities
+        if capabilities is None:
+            return True
+        return not self._ir_bank_stale(capabilities.inverter_address)
 
     @property
     def native_value(self) -> Any:

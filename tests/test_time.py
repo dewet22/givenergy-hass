@@ -89,6 +89,7 @@ async def test_all_time_slot_entities_created(hass, setup_integration):
         (Model.HYBRID_GEN3, 317, False),
         (Model.AC, 300, False),  # AC writes the mode only (HR318), not the slot
         (Model.HYBRID_GEN1, 449, False),  # likewise Gen 1
+        (Model.HYBRID_GEN2, 449, True),  # Gen 2 writes all three (givenergy-modbus 2.17.0)
         (Model.HYBRID, None, False),
     ],
 )
@@ -103,6 +104,20 @@ async def test_battery_pause_slot_follows_write_gate(
     await hass.async_block_till_done()
     for key in ("battery_pause_slot_start", "battery_pause_slot_end"):
         assert (_maybe_entity_id(hass, f"SA1234G123_{key}") is not None) is expected, key
+
+
+async def test_battery_pause_slot_write_only_on_gen2_off_920(
+    hass, mock_client, mock_plant, mock_config_entry
+):
+    """Gen 2 writes the pause slot on any firmware but HR300 is polled only on ARM 920:
+    elsewhere the slot shows unknown even with a cached write echo in the model."""
+    mock_plant.capabilities = plant_capabilities(Model.HYBRID_GEN2, 449)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    # The default mock inverter decodes a pause slot, standing in for the echo.
+    state = hass.states.get(_entity_id(hass, "SA1234G123_battery_pause_slot_start"))
+    assert state.state == "unknown"
 
 
 async def test_battery_pause_slot_kept_when_slot_unset(
@@ -201,3 +216,54 @@ async def test_set_cleared_charge_slot_still_writes(
     mock_client.one_shot_command.assert_called_once()
     (cmd,) = mock_client.one_shot_command.call_args[0][0]
     assert (cmd.register, cmd.value) == (94, 2335)  # HR94 = charge slot 1 start, HHMM
+
+
+@pytest.mark.parametrize(
+    ("model", "arm_fw", "expected"),
+    [
+        (Model.ALL_IN_ONE, None, True),
+        (Model.HYBRID_GEN3, 303, True),
+        (Model.HYBRID_GEN3, 302, False),
+        (Model.HYBRID, None, False),
+        (Model.HYBRID_3PH, None, False),  # writable, but no read-back of HR(240,60)
+        (Model.ALL_IN_ONE_HYBRID, None, False),  # both 3ph and extended: still excluded
+    ],
+)
+async def test_extended_slot_times_follow_slot_map(
+    hass, mock_client, mock_plant, mock_config_entry, model, arm_fw, expected
+):
+    """Slots 3-10 exist only on the library's extended (10-slot) map, and are
+    registered disabled by default."""
+    mock_plant.capabilities = plant_capabilities(model, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    entry_id = registry.async_get_entity_id("time", DOMAIN, "SA1234G123_discharge_slot_10_end")
+    assert (entry_id is not None) is expected
+    if expected:
+        assert registry.async_get(entry_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+async def test_extended_slot_time_writes_through_slot_map(
+    hass, mock_client, mock_plant, mock_inverter, mock_config_entry
+):
+    from givenergy_modbus.model.slot_map import EXTENDED_SLOTS
+
+    mock_plant.capabilities = plant_capabilities(Model.ALL_IN_ONE)
+    mock_inverter.slot_map = EXTENDED_SLOTS
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "time", DOMAIN, "SA1234G123_charge_slot_3_start", config_entry=mock_config_entry
+    )  # pre-enabled row, as if the user had enabled it
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "time",
+        "set_value",
+        {"entity_id": _entity_id(hass, "SA1234G123_charge_slot_3_start"), "time": "02:30:00"},
+        blocking=True,
+    )
+    (request,) = mock_client.one_shot_command.call_args[0][0]
+    assert (request.register, request.value) == (246, 230)

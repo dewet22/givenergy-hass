@@ -2845,6 +2845,56 @@ async def test_gateway_suppresses_inverter_sensors_and_controls(hass, gateway_se
     assert "redetect" in buttons[0].unique_id
 
 
+@pytest.mark.parametrize(("arm_fw", "expected"), [(14, True), (13, False)])
+async def test_gateway_rate_pair_only_on_gaaa0014(
+    hass, mock_client, mock_config_entry, arm_fw, expected
+):
+    """The charge/discharge rate pair (HR313/314) is the Gateway's only control, created
+    where the library admits the write: GAAA0014 (givenergy-modbus 2.18.0)."""
+    from givenergy_modbus.model.inverter import Model
+
+    from tests.conftest import plant_capabilities
+
+    _setup_gateway_plant(mock_client)
+    caps = plant_capabilities(Model.GATEWAY, arm_fw)
+    mock_client.plant.capabilities = caps.model_copy(
+        update={"inverter_address": 0x11, "lv_battery_addresses": []}
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    controls = sorted(
+        e.unique_id
+        for e in er.async_entries_for_config_entry(registry, mock_config_entry.entry_id)
+        if e.domain in ("number", "select", "switch", "time")
+    )
+    pair = ["SA1234G123_battery_charge_limit_ac", "SA1234G123_battery_discharge_limit_ac"]
+    assert controls == (pair if expected else [])
+    if expected:
+        entity_id = registry.async_get_entity_id("number", DOMAIN, pair[0])
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": entity_id, "value": 60}, blocking=True
+        )
+        (request,) = mock_client.one_shot_command.call_args[0][0]
+        assert (request.register, request.value) == (313, 60)
+
+
+@pytest.mark.parametrize(("arm_fw", "kept"), [(14, True), (13, False), (None, False)])
+def test_gateway_reconcile_spares_writable_rate_pair(arm_fw, kept):
+    """The Gateway reconciler retires inverter controls, but must not retire the rate
+    pair where it's writable, or every reload would delete and recreate those rows."""
+    from givenergy_modbus.model.inverter import Model
+
+    from custom_components.givenergy_local.migrations import _retired_on_gateway_unique_ids
+    from tests.conftest import plant_capabilities
+
+    retired = _retired_on_gateway_unique_ids("GW1", plant_capabilities(Model.GATEWAY, arm_fw))
+    for key in ("battery_charge_limit_ac", "battery_discharge_limit_ac"):
+        assert (f"GW1_{key}" not in retired) is kept, key
+    assert "GW1_enable_charge" in retired  # other inverter controls still retire
+
+
 async def test_gateway_unpopulated_aio_slot_gated(hass, gateway_setup):
     """The register map always carries three AIO slots; with parallel_aio_num=2
     the third slot must not surface phantom sensors (gate = AIO count, not the

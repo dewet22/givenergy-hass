@@ -383,6 +383,14 @@ describe("feature detection", () => {
     expect(card(controls2, byTitle("AC-Coupled"))).toBeTruthy();
     expect(card(controls2, byTitle("Smart Load"))).toBeTruthy();
   });
+
+  it("shows the rate pair without the AC-config block (three-phase, Gateway)", async () => {
+    const dash = await GE.generateDashboard({}, makeHass({ ratePairOnly: true }));
+    const controls = view(dash, "Controls");
+    expect(card(controls, byTitle("AC-Coupled"))).toBeUndefined();
+    const rate = card(controls, byTitle("Inverter Power Rate"));
+    expect(rate.entities.map((r) => r.name)).toEqual(["AC Charge Limit", "AC Discharge Limit"]);
+  });
 });
 
 describe("EMS plant", () => {

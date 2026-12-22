@@ -70,7 +70,7 @@ Confirmed working on real hardware:
 - EMS controller — validated on a live two-inverter EMS plant; some polling rough edges on busy shared buses are still being smoothed out in the library
 - Hybrid three-phase — per-phase electricals, HV stacks with per-cell BMU data
 - HV battery stacks (BCU/BMU) — decoded per module, at their own device addresses
-- Gateway (Gen 1) — validated on a Gen 1 Gateway fronting two AIOs; exposes whole-house load/PV power and energy, grid import/export, lifetime totals, and per-AIO SOC and charge/discharge (needs v1.3.39 or later). No controls are offered through a Gateway yet
+- Gateway (Gen 1) — validated on a Gen 1 Gateway fronting two AIOs; exposes whole-house load/PV power and energy, grid import/export, lifetime totals, and per-AIO SOC and charge/discharge (needs v1.3.39 or later). The only control offered through a Gateway is the charge/discharge power rate, on GAAA0014 firmware
 
 The following have modelled register maps and are expected to work, but haven't yet been validated end-to-end by an owner — if yours is one of these and you run into sensor values that look wrong, please [open an issue](https://github.com/dewet22/givenergy-hass/issues):
 
@@ -330,16 +330,19 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Enable Charge | Switch | |
 | Enable Discharge | Switch | |
 | Charge Target SOC | Number | 4–100 % |
-| Charge / Discharge Slot 1 & 2 Target SOC | Number | All-in-One only — 4–100 %, the SOC at which that slot stops. Slot 2's targets are less certain: which time window they apply to hasn't been confirmed yet |
+| Charge / Discharge Slot 1 & 2 Target SOC | Number | 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. On three-phase they're write-only: the inverter's read-back of these isn't polled there, so they show as unknown. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
+| Charge / Discharge Slot 3 – 10 Target SOC | Number | As above, for slots 3–10 on 10-slot single-phase models (All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302). Disabled by default; enable the ones you use |
 | Battery SOC Reserve | Number | 4–100 % |
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Min Power Reserve | Number | 4–100 % |
+| Inverter Charge / Discharge Power Percentage | Number | 1–100 %, the inverter's charge/discharge power rate (0 is refused by the inverter). AC-coupled and All-in-One (HR313/314), three-phase hybrid and AC (HR1110/1108), and the Gen 1 Gateway on GAAA0014 (HR313/314) |
 | Battery Power Mode | Select | Export / Self Consumption |
-| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499 and Gen 3 hybrids on ARM 316. On Gen 1 it's write-only: the inverter can't report the current setting, so it shows as unknown |
+| Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499, Gen 2 hybrids and Gen 3 hybrids on ARM 316. On Gen 1, and on Gen 2 other than ARM 920, it's write-only: the inverter doesn't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |
 | Discharge Slot 1 & 2 Start / End | Time | |
-| Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One and Gen 3 hybrids on ARM 316 only |
+| Charge / Discharge Slot 3 – 10 Start / End | Time | 10-slot single-phase models only. Disabled by default; enable the ones you use |
+| Battery Pause Slot Start / End | Time | Active window for the pause mode above. All-in-One, Gen 2 hybrids and Gen 3 hybrids on ARM 316 only |
 
 ### Battery device(s)
 
@@ -382,13 +385,20 @@ On an EMS plant the controller device carries plant-level aggregates the inverte
 
 These replace the Integral + Utility Meter helpers a Predbat EMS setup previously had to hand-create ([#248](https://github.com/dewet22/givenergy-hass/issues/248), [#275](https://github.com/dewet22/givenergy-hass/issues/275)).
 
+The controller also keeps plant-level energy counters in the same layout as an inverter's, so grid import/export and PV generation appear on it under the usual inverter sensor names. Three of those registers hold inverter output on the EMS rather than what the inverter names suggest, so on an EMS plant *Battery Throughput Total* and *PV Generation Today / Total* aren't created (existing ones are removed on upgrade), and the figure appears as **EMS Inverter Output Today / Total** instead.
+
+| Entity | Unit | Notes |
+|---|---|---|
+| EMS Inverter Output Today / Total | kWh | The plant's inverter output, from the controller's own counters |
+| EMS Car Charge Boost | W (control) | 0–22000 W; "EV Charger Fast Charge Amount" in the GivEnergy app. The range comes from GivTCP, not from GivEnergy documentation |
+
 Predbat expects its inverter mapping in `apps.yaml`, and it ships templates for GivTCP and the GivEnergy cloud, but not yet for this integration. Rather than hand-author it (and chase entity-ID drift when things get renamed), the integration can **generate a starting `apps.yaml` from your live install**: run **Developer Tools → Actions → "GivEnergy Local: Generate Predbat Config"**, or tap **Generate Predbat Config** on the dashboard's Diagnostics tab. It resolves the correct entity IDs, serials and area for your topology (single-inverter hybrid, AC-coupled, or EMS) and sends a persistent notification linking to a page where you can review and download the file. You still complete the tariff, rates, solcast and other Predbat settings — see the comments in the generated file and the [Predbat docs](https://springfall2008.github.io/batpred/). It follows Predbat's documented field spec and the register semantics worked out with testers, but I don't run Predbat myself — so it hasn't been validated end-to-end, and is best treated as a well-formed starting point rather than a guaranteed-working config. Reports on how it fares (especially whether Predbat can actually control the inverter through it) are very welcome so it can be firmed up.
 
 On an EMS + Predbat setup, one portal-side step matters: set each inverter's own AC-charge slot 1 and DC-discharge slot 1 to 00:00–23:59 in the GivEnergy portal, or the inverters ignore EMS charge commands that fall outside their own slot windows (the generated file repeats this note). Multi-inverter (non-EMS), three-phase and Gateway plants aren't templated yet — the generator emits a short pointer for those. With thanks to the community testers on [#95](https://github.com/dewet22/givenergy-hass/issues/95) / [#281](https://github.com/dewet22/givenergy-hass/issues/281) / [#289](https://github.com/dewet22/givenergy-hass/issues/289) whose configs and register work settled the mapping.
 
 ### Gateway device
 
-An entry pointed at a Gen 1 Gateway surfaces whole-house telemetry from the Gateway's own registers ([#194](https://github.com/dewet22/givenergy-hass/issues/194)): load and PV power, today's and lifetime load / PV / grid import / grid export / battery charge / battery discharge energy, grid and load voltage, and — per attached AIO — battery SOC, power, and today's/lifetime charge/discharge energy (unpopulated AIO slots are omitted). Two energy sets coexist by design: *Battery Charge/Discharge* figures are battery-DC energy, while the *AC Charge/Discharge* figures are the AC-side site set — conversion losses sit between them, and on sites with a GivEnergy EV charger the AC-side charge figure includes EV charging energy. The standard inverter sensor set is suppressed on a Gateway entry: the Gateway's inverter-shaped registers read as zeros, and the real data lives in the Gateway banks. No control entities are offered through a Gateway yet. Your per-AIO entries (typically in battery-data-only mode) continue to work alongside.
+An entry pointed at a Gen 1 Gateway surfaces whole-house telemetry from the Gateway's own registers ([#194](https://github.com/dewet22/givenergy-hass/issues/194)): load and PV power, today's and lifetime load / PV / grid import / grid export / battery charge / battery discharge energy, grid and load voltage, and — per attached AIO — battery SOC, power, and today's/lifetime charge/discharge energy (unpopulated AIO slots are omitted). Two energy sets coexist by design: *Battery Charge/Discharge* figures are battery-DC energy, while the *AC Charge/Discharge* figures are the AC-side site set — conversion losses sit between them, and on sites with a GivEnergy EV charger the AC-side charge figure includes EV charging energy. The standard inverter sensor set is suppressed on a Gateway entry: the Gateway's inverter-shaped registers read as zeros, and the real data lives in the Gateway banks. The one control offered is *Inverter Charge / Discharge Power Percentage*, the Gateway's charge/discharge rate (HR313/314), and only on GAAA0014 firmware, where captures show GivTCP writing it; other Gateway firmware gets no controls. I haven't been able to test it on a Gateway myself. Your per-AIO entries (typically in battery-data-only mode) continue to work alongside.
 
 ### Services
 
@@ -413,8 +423,8 @@ The upstream library makes ~180 inverter fields available; this integration inte
 
 - `enable_*` flags for low-level inverter behaviour (buzzer, RTC, BMS read, frequency derating, auto-judge battery type, …) — changing these from a UI toggle is rarely what you actually want
 - Battery calibration registers, voltage-adjust trims, low-voltage force-charge timers
-- Charge / discharge slots 3 - 10 (slots 1 and 2 cover typical Eco/Timed usage)
-- Per-slot SOC stops on inverters other than the All-in-One: the library allows those writes only where captures have confirmed them, so elsewhere only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.)
+- Charge / discharge slots 3 – 10 on three-phase: the writes are possible, but the inverter's read-back isn't polled there
+- Per-slot SOC stops on 2-slot models (Gen 1, Gen 2, earlier Gen 3 firmware, AC): those inverters have no per-slot targets, so only the single *Charge Target SOC* is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
 - The three-phase balance registers

@@ -87,7 +87,8 @@ async def test_battery_pause_mode_absent_where_not_writable(hass, setup_integrat
         (Model.HYBRID_GEN1, None, False),  # firmware unknown: fail closed
         (Model.HYBRID_GEN3, 316, True),
         (Model.HYBRID_GEN3, 315, False),
-        (Model.HYBRID_GEN2, 920, False),
+        (Model.HYBRID_GEN2, 920, True),  # givenergy-modbus 2.17.0, any Gen 2 firmware
+        (Model.HYBRID_GEN2, 449, True),
     ],
 )
 async def test_battery_pause_mode_follows_write_gate(
@@ -99,6 +100,20 @@ async def test_battery_pause_mode_follows_write_gate(
     await hass.async_block_till_done()
     present = _maybe_entity_id(hass, "SA1234G123_battery_pause_mode") is not None
     assert present is expected
+
+
+@pytest.mark.parametrize(("arm_fw", "readable"), [(920, True), (449, False)])
+async def test_battery_pause_mode_readable_on_gen2_920_only(
+    hass, mock_client, mock_plant, mock_config_entry, arm_fw, readable
+):
+    """Gen 2 can write pause on any firmware, but HR300 is polled only on ARM 920;
+    elsewhere it's write-only like Gen 1."""
+    mock_plant.capabilities = plant_capabilities(Model.HYBRID_GEN2, arm_fw)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(_entity_id(hass, "SA1234G123_battery_pause_mode")).state
+    assert (state != "unknown") is readable
 
 
 async def test_battery_pause_mode_write_only_on_gen1(
