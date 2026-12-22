@@ -61,6 +61,17 @@ describe("ge-cell-heatmap", () => {
     expect(html).not.toContain("no data");
   });
 
+  it("re-renders when only a row label changes", () => {
+    const states = { "sensor.c1": { state: "3.300" } };
+    const El = customElements.get("ge-cell-heatmap");
+    const el = new El();
+    el.setConfig({ rows: [{ name: "MOD1", label: "B1", cells: ["sensor.c1"] }] });
+    el.hass = { states };
+    el.setConfig({ rows: [{ name: "MOD1", label: "B2", cells: ["sensor.c1"] }] });
+    el.hass = { states };
+    expect(el.innerHTML).toContain("B2 = MOD1");
+  });
+
   it("requires rows or batteries", () => {
     const El = customElements.get("ge-cell-heatmap");
     expect(() => new El().setConfig({ type: "custom:ge-cell-heatmap" })).toThrow(/rows/);

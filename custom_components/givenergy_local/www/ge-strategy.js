@@ -1537,7 +1537,7 @@
           // `set hass` fires on every HA state change; skip the DOM rebuild
           // unless one of our cells (or the config) actually changed.
           const sig =
-            model.rows.map((r) => r.name + ":" + r.vals.join(",")).join("|") +
+            model.rows.map((r) => (r.label || "") + "=" + r.name + ":" + r.vals.join(",")).join("|") +
             "#" + (cfg.title || "") + "/" + (cfg.span_mv != null ? cfg.span_mv : 15);
           if (sig === this._sig) return;
           this._sig = sig;
