@@ -188,6 +188,33 @@ describe("cell heatmap rows", () => {
     expect(hm.rows[0].cells[0]).toBe("sensor.loft_ge_bat1_v_cell_01");
   });
 
+  it("omits the heatmap when no pack has cell voltages (per-cell sensors off)", async () => {
+    const cellKeys = Array.from({ length: 16 }, (_, i) => "v_cell_" + String(i + 1).padStart(2, "0"));
+    const hass = makeHass({ batterySerials: ["BAT1"], omitKeys: cellKeys });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(heatmapOf(dash)).toBeUndefined();
+  });
+
+  it("labels heatmap rows with the same pack tags as the charts", async () => {
+    const cellKeys = Array.from({ length: 16 }, (_, i) => "v_cell_" + String(i + 1).padStart(2, "0"));
+    const hass = makeHass({ batterySerials: ["BAT1", "BAT2"] });
+    // BAT1's cells disabled: its heatmap row drops, but BAT2 keeps tag B2.
+    const ents = await hass.callWS({ type: "config/entity_registry/list" });
+    ents.forEach((e) => {
+      if (e.unique_id.startsWith("BAT1_") && cellKeys.some((k) => e.unique_id.endsWith("_" + k))) {
+        e.disabled_by = "user";
+      }
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(heatmapOf(dash).rows.map((r) => [r.label, r.name])).toEqual([["B2", "BAT2"]]);
+  });
+
+  it("ignores implausible cell readings, as the voltage chart does", () => {
+    const states = { "sensor.c1": { state: "3.300" }, "sensor.c2": { state: "0" } };
+    const model = GE.heatmapModel([{ name: "M", cells: ["sensor.c1", "sensor.c2"] }], (e) => states[e]);
+    expect(model.rows[0].vals).toEqual([3.3, null]);
+  });
+
   it("models rows of different lengths against live states", () => {
     const states = {
       "sensor.a1": { state: "3.301" },

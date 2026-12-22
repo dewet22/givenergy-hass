@@ -306,25 +306,31 @@
 
   // A heatmap row: the pack's cell-voltage entity ids, resolved from the registry
   // (so area-prefixed and module-named ids work), trailing gaps trimmed.
-  function heatmapRow(rec, a) {
+  function heatmapRow(rec, a, label) {
     var cells = [];
     for (var n = 1; n <= MAX_CELLS; n++) cells.push(a.bat(rec, "v_cell_" + pad2(n)));
     while (cells.length && !cells[cells.length - 1]) cells.pop();
-    return { name: String(rec.serial), cells: cells };
+    var row = { name: String(rec.serial), cells: cells };
+    if (label) row.label = label;
+    return row;
   }
 
   // Pure model behind the heatmap card: per-row numeric cell values (null where
   // missing or non-numeric) and the widest row's cell count.
   function heatmapModel(rows, getState) {
     var out = rows.map(function (r) {
-      return {
+      var row = {
         name: r.name,
         vals: r.cells.map(function (eid) {
           var st = eid ? getState(eid) : null;
           var v = st ? Number(st.state) : NaN;
-          return Number.isFinite(v) ? v : null;
+          // Same window as the voltage chart's VOLT_FILTER: an unscanned or
+          // glitched cell reading 0 V would otherwise swamp the pack's spread.
+          return Number.isFinite(v) && v > 2.0 && v < 4.0 ? v : null;
         }),
       };
+      if (r.label) row.label = r.label;
+      return row;
     });
     var nCells = out.reduce(function (m, r) {
       return Math.max(m, r.vals.length);
@@ -993,7 +999,7 @@
           transform: TEMP_FILTER,
         });
       });
-      var se = a.bat(rec, "soc") || a.bat(rec, "battery_soc");
+      var se = a.bat(rec, "soc");
       if (se) {
         socSeries.push({
           entity: se,
@@ -1016,18 +1022,21 @@
         "charge/discharge rate driving each pack's state of charge. Implausible " +
         "single-sample reads are filtered to gaps.",
     };
-    var heatmap = {
-      type: "custom:ge-cell-heatmap",
-      title: "Cell balance - deviation from pack mean",
-      rows: packs
-        .map(function (rec) {
-          return heatmapRow(rec, a);
-        })
-        .filter(function (r) {
-          return r.cells.length;
-        }),
-    };
-    var cards = [note, heatmap];
+    var hmRows = packs
+      .map(function (rec, index) {
+        return heatmapRow(rec, a, "B" + (index + 1));
+      })
+      .filter(function (r) {
+        return r.cells.length;
+      });
+    var cards = [note];
+    if (hmRows.length) {
+      cards.push({
+        type: "custom:ge-cell-heatmap",
+        title: "Cell balance - deviation from pack mean",
+        rows: hmRows,
+      });
+    }
 
     if (voltSeries.length || tempSeries.length) {
       cards.push({
@@ -1101,7 +1110,7 @@
 
     // ApexCharts may be absent; swap the chart cards for a single placeholder.
     if (!haveCard("apexcharts-card")) {
-      cards = [note, heatmap, placeholder("apexcharts-card")];
+      cards = cards.slice(0, hmRows.length ? 2 : 1).concat([placeholder("apexcharts-card")]);
     }
     cards.forEach(function (c) {
       c.grid_options = { columns: "full" };
@@ -1559,9 +1568,9 @@
             }).join("") + pad;
             const meanTxt = mean != null ? mean.toFixed(2) : "&mdash;";
             const dTxt = dmv != null ? `${dmv}` : "&mdash;";
-            return `<tr><th class="row" title="${esc(s.toUpperCase())}">${bi + 1}</th>${cells}<td class="num">${meanTxt}</td><td class="num">${dTxt}</td></tr>`;
+            return `<tr><th class="row" title="${esc(String(s).toUpperCase())}">${esc(r.label || bi + 1)}</th>${cells}<td class="num">${meanTxt}</td><td class="num">${dTxt}</td></tr>`;
           }).join("");
-          const packMap = model.rows.map((r, bi) => `${bi + 1} = ${esc(String(r.name).toUpperCase())}`).join(" &middot; ");
+          const packMap = model.rows.map((r, bi) => `${esc(r.label || bi + 1)} = ${esc(String(r.name).toUpperCase())}`).join(" &middot; ");
           this.innerHTML = `
             <ha-card header="${esc(cfg.title || "Cell balance")}">
               <style>
