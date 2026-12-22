@@ -20,6 +20,7 @@ from givenergy_modbus.model.inverter import (
     Status,
     UsbDevice,
 )
+from givenergy_modbus.model.meter import MeterStatus
 from givenergy_modbus.model.register import Register
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -1875,6 +1876,23 @@ EMS_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = (
     ),
 )
 
+# Per-meter power for each of the EMS's eight meter slots (#312). Where PV arrives
+# through separate PV inverters metered into the EMS, these carry the per-feed PV
+# that the inverter-style PV String sensors on the controller don't. Created only
+# for slots the EMS reports as in use (online or offline) at setup.
+EMS_METER_POWER_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = tuple(
+    GivEnergyEmsSensorDescription(
+        key=f"ems_meter_{n}_power",
+        name=f"EMS Meter {n} Power",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_ems_attr(f"meter_{n}_power"),
+    )
+    for n in range(1, 9)
+)
+
+
 # Load-energy integrals (#248). Deliberately NOT in EMS_SENSORS: the generic setup
 # loop would build plain GivEnergyEmsSensor instances, and these need the
 # integrating subclass. value_fn is unused — GivEnergyEmsLoadEnergySensor
@@ -2563,6 +2581,11 @@ async def async_setup_entry(
         # (#201): managed-inverter count, calculated/measured load, grid-meter
         # power, total battery power and remaining battery energy.
         entities.extend(GivEnergyEmsSensor(coordinator, description) for description in EMS_SENSORS)
+        entities.extend(
+            GivEnergyEmsSensor(coordinator, description)
+            for n, description in enumerate(EMS_METER_POWER_SENSORS, start=1)
+            if getattr(ems, f"meter_{n}_status") in (MeterStatus.ONLINE, MeterStatus.OFFLINE)
+        )
         # Load energy exists only as an integral of calc_load_power on EMS (#248).
         entities.append(
             GivEnergyEmsLoadEnergySensor(coordinator, EMS_LOAD_ENERGY_TOTAL, daily_reset=False)
@@ -2717,7 +2740,27 @@ _MODEL_NAMES: dict[Model, str] = {
     Model.AC_3PH: "AC (3-phase)",
     Model.GATEWAY: "Gateway",
     Model.ALL_IN_ONE: "All In One",
+    Model.HYBRID_GEN1: "Hybrid (Gen 1)",
+    Model.HYBRID_GEN2: "Hybrid (Gen 2)",
+    Model.HYBRID_GEN3: "Hybrid (Gen 3)",
+    Model.HYBRID_GEN4: "Hybrid (Gen 4)",
+    Model.HYBRID_HV_GEN3: "Hybrid HV (Gen 3)",
+    Model.POLAR: "Polar",
+    Model.AIO_COMMERCIAL: "All In One (Commercial)",
+    Model.ALL_IN_ONE_HYBRID: "All In One Hybrid",
+    Model.EMS_COMMERCIAL: "EMS (Commercial)",
 }
+
+
+def _device_model_name(coordinator: GivEnergyUpdateCoordinator) -> str:
+    """The device page's Model label, from the detected plant type.
+
+    inverter.model decodes HR0 to its coarse family, which files every DTC 8xxx
+    under ALL_IN_ONE, so a Gen 3 HV hybrid was labelled an All In One (#323).
+    """
+    caps = coordinator.data.capabilities
+    model = caps.device_type if caps is not None else coordinator.data.inverter.model
+    return _MODEL_NAMES.get(model, model.name)
 
 
 def _device_kind(model: Model) -> str:
@@ -2884,7 +2927,7 @@ class GivEnergyInverterSensor(
             identifiers={(DOMAIN, serial)},
             name=f"GivEnergy {_device_kind(model)} {serial}",
             manufacturer="GivEnergy",
-            model=_MODEL_NAMES.get(model, model.name),
+            model=_device_model_name(coordinator),
             sw_version=coordinator.data.inverter.firmware_version,
             serial_number=serial,
         )
@@ -3404,7 +3447,7 @@ class GivEnergyEmsSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], SensorEn
             identifiers={(DOMAIN, serial)},
             name=f"GivEnergy {_device_kind(model)} {serial}",
             manufacturer="GivEnergy",
-            model=_MODEL_NAMES.get(model, model.name),
+            model=_device_model_name(coordinator),
             sw_version=coordinator.data.inverter.firmware_version,
             serial_number=serial,
         )

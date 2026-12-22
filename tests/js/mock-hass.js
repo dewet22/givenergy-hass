@@ -47,6 +47,19 @@ const BATTERY_KEYS = (function () {
   return keys;
 })();
 
+// HV stack (BCU) and HV/AIO module key sets (sensor.py HV_STACK_SENSORS /
+// HV_MODULE_SENSORS / AIO_MODULE_SENSORS), cell sensors off (the default).
+const HV_STACK_KEYS = [
+  "battery_voltage", "battery_current", "battery_soc_max", "battery_soc_min",
+  "battery_soh", "charge_energy_total", "discharge_energy_total", "charge_energy_today",
+  "discharge_energy_today", "battery_nominal_capacity_ah", "remaining_battery_capacity_ah",
+  "number_of_cycles", "pack_software_version",
+];
+const MODULE_KEYS = [
+  "cell_voltage_min", "cell_voltage_max", "cell_voltage_delta",
+  "cell_temperature_min", "cell_temperature_max",
+];
+
 function emsKeys() {
   const keys = ["ems_plant_enable"];
   ["charge", "discharge", "export"].forEach(function (kind) {
@@ -179,6 +192,46 @@ function makeHass(opts) {
       );
     });
   }
+
+  // HV plant (#310): one stack per address under the inverter, each with modules
+  // hanging off the STACK (not the inverter), as sensor.py registers them.
+  (opts.hvStacks || []).forEach(function (stack, i) {
+    const stackId = "dev_hvstack" + (i + 1);
+    const stackSerial = invSerial + "_hvstack_" + stack.address;
+    devices.push({
+      id: stackId,
+      identifiers: [["givenergy_local", stackSerial]],
+      name: "GivEnergy HV Battery " + invSerial + " Stack " + stack.address,
+      via_device_id: "dev_inv",
+    });
+    entities.push.apply(entities, entitiesFor(stackId, stackSerial, HV_STACK_KEYS, prefix));
+    (stack.modules || []).forEach(function (modSerial, j) {
+      const modId = stackId + "_mod" + (j + 1);
+      devices.push({
+        id: modId,
+        identifiers: [["givenergy_local", modSerial]],
+        name: "GivEnergy HV Battery Module " + modSerial,
+        via_device_id: stackId,
+      });
+      entities.push.apply(entities, entitiesFor(modId, modSerial, MODULE_KEYS, prefix));
+    });
+  });
+
+  // AIO plant (#310): battery modules hang directly off the inverter.
+  (opts.aioModules || []).forEach(function (modSerial, i) {
+    const modId = "dev_aiomod" + (i + 1);
+    devices.push({
+      id: modId,
+      identifiers: [["givenergy_local", modSerial]],
+      name: "GivEnergy AIO Battery Module " + modSerial,
+      via_device_id: "dev_inv",
+    });
+    let modKeys = MODULE_KEYS.slice();
+    if (opts.moduleCells) {
+      for (let c = 1; c <= 24; c++) modKeys.push("v_cell_" + (c < 10 ? "0" + c : "" + c));
+    }
+    entities.push.apply(entities, entitiesFor(modId, modSerial, modKeys, prefix));
+  });
 
   // a second inverter plant, to exercise the serial pin / sole-plant selection
   if (opts.extraInverterSerial) {
