@@ -70,7 +70,7 @@ Confirmed working on real hardware:
 - EMS controller — validated on a live two-inverter EMS plant; some polling rough edges on busy shared buses are still being smoothed out in the library
 - Hybrid three-phase — per-phase electricals, HV stacks with per-cell BMU data
 - HV battery stacks (BCU/BMU) — decoded per module, at their own device addresses
-- Gateway (Gen 1) — validated on a Gen 1 Gateway fronting two AIOs; exposes whole-house load/PV power and energy, grid import/export, lifetime totals, and per-AIO SOC and charge/discharge (needs v1.3.39 or later). No controls are offered through a Gateway yet
+- Gateway (Gen 1) — validated on a Gen 1 Gateway fronting two AIOs; exposes whole-house load/PV power and energy, grid import/export, lifetime totals, and per-AIO SOC and charge/discharge (needs v1.3.39 or later). The only control offered through a Gateway is the charge/discharge power rate, on GAAA0014 firmware
 
 The following have modelled register maps and are expected to work, but haven't yet been validated end-to-end by an owner — if yours is one of these and you run into sensor values that look wrong, please [open an issue](https://github.com/dewet22/givenergy-hass/issues):
 
@@ -336,7 +336,7 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |
 | Battery Discharge Min Power Reserve | Number | 4–100 % |
-| Inverter Charge / Discharge Power Percentage | Number | 1–100 %, the inverter's charge/discharge power rate (0 is refused by the inverter). AC-coupled and All-in-One (HR313/314), and three-phase hybrid and AC (HR1110/1108) |
+| Inverter Charge / Discharge Power Percentage | Number | 1–100 %, the inverter's charge/discharge power rate (0 is refused by the inverter). AC-coupled and All-in-One (HR313/314), three-phase hybrid and AC (HR1110/1108), and the Gen 1 Gateway on GAAA0014 (HR313/314) |
 | Battery Power Mode | Select | Export / Self Consumption |
 | Battery Pause Mode | Select | Disabled / Pause Charge / Pause Discharge / Pause Both. Only where the library allows the write: All-in-One, AC on ARM firmware 200+, Gen 1 hybrids on ARM 187–499, Gen 2 hybrids and Gen 3 hybrids on ARM 316. On Gen 1, and on Gen 2 other than ARM 920, it's write-only: the inverter doesn't report the current setting, so it shows as unknown |
 | Charge Slot 1 & 2 Start / End | Time | |
@@ -398,7 +398,7 @@ On an EMS + Predbat setup, one portal-side step matters: set each inverter's own
 
 ### Gateway device
 
-An entry pointed at a Gen 1 Gateway surfaces whole-house telemetry from the Gateway's own registers ([#194](https://github.com/dewet22/givenergy-hass/issues/194)): load and PV power, today's and lifetime load / PV / grid import / grid export / battery charge / battery discharge energy, grid and load voltage, and — per attached AIO — battery SOC, power, and today's/lifetime charge/discharge energy (unpopulated AIO slots are omitted). Two energy sets coexist by design: *Battery Charge/Discharge* figures are battery-DC energy, while the *AC Charge/Discharge* figures are the AC-side site set — conversion losses sit between them, and on sites with a GivEnergy EV charger the AC-side charge figure includes EV charging energy. The standard inverter sensor set is suppressed on a Gateway entry: the Gateway's inverter-shaped registers read as zeros, and the real data lives in the Gateway banks. No control entities are offered through a Gateway yet. Your per-AIO entries (typically in battery-data-only mode) continue to work alongside.
+An entry pointed at a Gen 1 Gateway surfaces whole-house telemetry from the Gateway's own registers ([#194](https://github.com/dewet22/givenergy-hass/issues/194)): load and PV power, today's and lifetime load / PV / grid import / grid export / battery charge / battery discharge energy, grid and load voltage, and — per attached AIO — battery SOC, power, and today's/lifetime charge/discharge energy (unpopulated AIO slots are omitted). Two energy sets coexist by design: *Battery Charge/Discharge* figures are battery-DC energy, while the *AC Charge/Discharge* figures are the AC-side site set — conversion losses sit between them, and on sites with a GivEnergy EV charger the AC-side charge figure includes EV charging energy. The standard inverter sensor set is suppressed on a Gateway entry: the Gateway's inverter-shaped registers read as zeros, and the real data lives in the Gateway banks. The one control offered is *Inverter Charge / Discharge Power Percentage*, the Gateway's charge/discharge rate (HR313/314), and only on GAAA0014 firmware, where captures show GivTCP writing it; other Gateway firmware gets no controls. I haven't been able to test it on a Gateway myself. Your per-AIO entries (typically in battery-data-only mode) continue to work alongside.
 
 ### Services
 

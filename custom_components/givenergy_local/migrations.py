@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TypedDict
 
+from givenergy_modbus.model.plant import PlantCapabilities
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -161,7 +162,9 @@ def _inverter_control_keys() -> set[str]:
     return {d.key for d in controls}
 
 
-def _retired_on_gateway_unique_ids(serial: str) -> set[str]:
+def _retired_on_gateway_unique_ids(
+    serial: str, capabilities: PlantCapabilities | None = None
+) -> set[str]:
     """Unique IDs of the entities retired on a Gateway plant (#194).
 
     Introduced: v1.3.39 (2026-07-03); shared-key exclusion added 2026-07-08
@@ -173,11 +176,16 @@ def _retired_on_gateway_unique_ids(serial: str) -> set[str]:
     suppressed (unlike EMS, where the 0x11 block carries real data) along with
     every inverter-level control (no validated write surface yet). The
     GATEWAY_SENSORS set replaces them on the same device; coordinator sensors
-    use different keys and stay.
+    use different keys and stay. The one exception is the charge/discharge rate
+    pair, kept where the library admits it on the Gateway (GAAA0014,
+    givenergy-modbus 2.18.0): retiring it would delete live rows on every reload.
     """
+    from .number import AC_COUPLED_NUMBER_DESCRIPTIONS, GATEWAY_RATE_REGISTERS, _registers_writable
     from .sensor import GATEWAY_SENSORS, INVERTER_SENSORS
 
     keys = _inverter_control_keys()
+    if _registers_writable(capabilities, GATEWAY_RATE_REGISTERS):
+        keys -= {d.key for d in AC_COUPLED_NUMBER_DESCRIPTIONS}
     # Five keys are shared between the sets (p_pv and the pv/load/battery
     # lifetime totals): the gateway sensors deliberately reuse them for
     # continuity, so retiring every inverter key would delete those live
@@ -187,7 +195,12 @@ def _retired_on_gateway_unique_ids(serial: str) -> set[str]:
     return {f"{serial}_{key}" for key in keys}
 
 
-def _reconcile_gateway_entities(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> None:
+def _reconcile_gateway_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    serial: str,
+    capabilities: PlantCapabilities | None = None,
+) -> None:
     """Remove standard inverter entities from a Gateway entry (#194).
 
     Introduced: v1.3.39 (2026-07-03). Ongoing while Gateway suppression exists
@@ -198,7 +211,7 @@ def _reconcile_gateway_entities(hass: HomeAssistant, entry: ConfigEntry, serial:
     creation alone would leave them orphaned on upgrade.
     """
     registry = er.async_get(hass)
-    retired = _retired_on_gateway_unique_ids(serial)
+    retired = _retired_on_gateway_unique_ids(serial, capabilities)
     for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
         if ent.unique_id in retired:
             _LOGGER.info(

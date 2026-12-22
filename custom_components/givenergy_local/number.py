@@ -181,6 +181,7 @@ AC_COUPLED_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
 # (givenergy-modbus 2.18.0). Same keys as the single-phase pair: the two are mutually
 # exclusive, and both are the inverter's charge/discharge power rate.
 THREE_PHASE_AC_LIMIT_REGISTERS = frozenset({1108, 1110})
+GATEWAY_RATE_REGISTERS = frozenset({313, 314})
 THREE_PHASE_AC_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = (
     replace(
         AC_COUPLED_NUMBER_DESCRIPTIONS[0],
@@ -370,8 +371,19 @@ async def async_setup_entry(
         # Battery-data-only (#95): this unit's controls are owned by its Gateway.
         return
     if coordinator.data.gateway is not None:
-        # Gateway plant (#194): no validated write surface yet — the HR config
-        # block reads plausibly but writing through a Gateway is untested.
+        # Gateway plant (#194): no validated write surface beyond the charge/discharge
+        # rate pair, which the library admits on GAAA0014 from captures of GivTCP
+        # writing HR313/314 at the Gateway (givenergy-modbus 2.18.0). Nothing else is
+        # created on a Gateway.
+        caps = coordinator.data.capabilities
+        if _registers_writable(caps, GATEWAY_RATE_REGISTERS):
+            inverter = coordinator.data.inverter
+            clean = not coordinator.last_partial_failures
+            async_add_entities(
+                GivEnergyNumberEntity(coordinator, description)
+                for description in AC_COUPLED_NUMBER_DESCRIPTIONS
+                if _include_number(description, inverter, clean)
+            )
         return
     entities: list[NumberEntity] = []
     if coordinator.data.ems is not None:

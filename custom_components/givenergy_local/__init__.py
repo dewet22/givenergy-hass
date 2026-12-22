@@ -687,7 +687,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # favour of GATEWAY_SENSORS (#194): remove the 0/Unknown rows a pre-gateway-
     # support entry (v1.3.38) created.
     if capabilities is not None and capabilities.device_type is Model.GATEWAY:
-        _reconcile_gateway_entities(hass, entry, coordinator.data.inverter_serial_number)
+        _reconcile_gateway_entities(
+            hass, entry, coordinator.data.inverter_serial_number, capabilities
+        )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
