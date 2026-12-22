@@ -222,14 +222,12 @@
     function viaOwnStack(b) {
       return ownStackIds.has(b.viaDeviceId);
     }
-    // `batteries` feeds Battery Health, whose heatmap and voltage chart assume
-    // 16-cell LV naming, so it keeps direct links only. A module reached through
-    // its stack (one with per-cell sensors on lands in `batteries`) is shown in
-    // the Batteries view alongside the other stacks/modules instead.
+    // `batteries` is LV packs only (pack SOC strips, LV Batteries sections). A
+    // module with per-cell sensors on also lands in that list (v_cell_01): it is
+    // shown with the other modules in Batteries, and joins the LV packs in
+    // `cellBatteries` for Battery Health and the heatmaps (#310).
     var ownBatteries = batteries.filter(direct);
     if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
-    // Modules with per-cell sensors on (AIO, 24 cells) don't fit Battery Health's
-    // 16-cell LV views either: list them with the other modules instead.
     var directModules = ownBatteries.filter(function (b) {
       return b.batteryKind;
     });
@@ -242,11 +240,13 @@
       })
       .concat(directModules, batteries.filter(viaOwnStack));
     if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
+    var cellBatteries = ownBatteries.concat(directModules, batteries.filter(viaOwnStack));
 
     return {
       target: target,
       batteries: ownBatteries,
       batteryDevices: ownBatteryDevices,
+      cellBatteries: cellBatteries,
       unmatchedSerial: unmatchedSerial,
     };
   }
@@ -295,6 +295,47 @@
         }
       })
     );
+  }
+
+  // LV packs have 16 cells; AIO and HV modules have 24.
+  var MAX_CELLS = 24;
+
+  function cellPacks(plant) {
+    return plant.cellBatteries || plant.batteries;
+  }
+
+  // A heatmap row: the pack's cell-voltage entity ids, resolved from the registry
+  // (so area-prefixed and module-named ids work), trailing gaps trimmed.
+  function heatmapRow(rec, a, label) {
+    var cells = [];
+    for (var n = 1; n <= MAX_CELLS; n++) cells.push(a.bat(rec, "v_cell_" + pad2(n)));
+    while (cells.length && !cells[cells.length - 1]) cells.pop();
+    var row = { name: String(rec.serial), cells: cells };
+    if (label) row.label = label;
+    return row;
+  }
+
+  // Pure model behind the heatmap card: per-row numeric cell values (null where
+  // missing or non-numeric) and the widest row's cell count.
+  function heatmapModel(rows, getState) {
+    var out = rows.map(function (r) {
+      var row = {
+        name: r.name,
+        vals: r.cells.map(function (eid) {
+          var st = eid ? getState(eid) : null;
+          var v = st ? Number(st.state) : NaN;
+          // Same window as the voltage chart's VOLT_FILTER: an unscanned or
+          // glitched cell reading 0 V would otherwise swamp the pack's spread.
+          return Number.isFinite(v) && v > 2.0 && v < 4.0 ? v : null;
+        }),
+      };
+      if (r.label) row.label = r.label;
+      return row;
+    });
+    var nCells = out.reduce(function (m, r) {
+      return Math.max(m, r.vals.length);
+    }, 0);
+    return { nCells: nCells, rows: out };
   }
 
   function pad2(n) {
@@ -372,7 +413,7 @@
     views.push(energyView(plant, a));
     var batteries = batteriesView(plant, a);
     if (batteries.sections.length) views.push(batteries);
-    if (plant.batteries.length) views.push(batteryHealthView(plant, a));
+    if (cellPacks(plant).length) views.push(batteryHealthView(plant, a));
     views.push(controlsView(plant, a));
     views.push(diagnosticsView(plant, a, opts));
     return views;
@@ -583,11 +624,13 @@
     }
 
     // Card 3+: ge-cell-heatmap per battery pack.
-    plant.batteries.forEach(function (b) {
+    cellPacks(plant).forEach(function (b) {
+      var hmRow = heatmapRow(b, a);
+      if (!hmRow.cells.length) return;
       cards.push({
         type: "custom:ge-cell-heatmap",
         title: "Cell balance - " + String(b.serial).toUpperCase(),
-        batteries: [b.serial],
+        rows: [hmRow],
       });
     });
 
@@ -917,11 +960,12 @@
     var voltSeries = [];
     var tempSeries = [];
     var socSeries = [];
-    plant.batteries.forEach(function (rec, index) {
+    var packs = cellPacks(plant);
+    packs.forEach(function (rec, index) {
       var tag = "B" + (index + 1);
       var packColour = PACK_COLOURS[index % PACK_COLOURS.length];
       var tempColour = TEMP_COLOURS[index % TEMP_COLOURS.length];
-      for (var cell = 1; cell <= 16; cell++) {
+      for (var cell = 1; cell <= MAX_CELLS; cell++) {
         var ve = a.bat(rec, "v_cell_" + pad2(cell));
         if (!ve) continue;
         voltSeries.push({
@@ -933,12 +977,22 @@
           transform: VOLT_FILTER,
         });
       }
-      TEMP_GROUPS.forEach(function (g) {
+      // LV packs report one thermistor per 4-cell group; modules report the
+      // coolest and warmest cell instead.
+      var temps = rec.batteryKind
+        ? [
+            { key: "cell_temperature_min", label: " T min" },
+            { key: "cell_temperature_max", label: " T max" },
+          ]
+        : TEMP_GROUPS.map(function (g) {
+            return { key: g.key, label: " T" + g.lo + "-" + g.hi };
+          });
+      temps.forEach(function (g) {
         var tempEid = a.bat(rec, g.key);
         if (!tempEid) return;
         tempSeries.push({
           entity: tempEid,
-          name: tag + " T" + g.lo + "-" + g.hi,
+          name: tag + g.label,
           color: tempColour,
           stroke_width: 1,
           yaxis_id: "temp",
@@ -968,14 +1022,21 @@
         "charge/discharge rate driving each pack's state of charge. Implausible " +
         "single-sample reads are filtered to gaps.",
     };
-    var heatmap = {
-      type: "custom:ge-cell-heatmap",
-      title: "Cell balance - deviation from pack mean",
-      batteries: plant.batteries.map(function (rec) {
-        return rec.serial;
-      }),
-    };
-    var cards = [note, heatmap];
+    var hmRows = packs
+      .map(function (rec, index) {
+        return heatmapRow(rec, a, "B" + (index + 1));
+      })
+      .filter(function (r) {
+        return r.cells.length;
+      });
+    var cards = [note];
+    if (hmRows.length) {
+      cards.push({
+        type: "custom:ge-cell-heatmap",
+        title: "Cell balance - deviation from pack mean",
+        rows: hmRows,
+      });
+    }
 
     if (voltSeries.length || tempSeries.length) {
       cards.push({
@@ -1049,7 +1110,7 @@
 
     // ApexCharts may be absent; swap the chart cards for a single placeholder.
     if (!haveCard("apexcharts-card")) {
-      cards = [note, heatmap, placeholder("apexcharts-card")];
+      cards = cards.slice(0, hmRows.length ? 2 : 1).concat([placeholder("apexcharts-card")]);
     }
     cards.forEach(function (c) {
       c.grid_options = { columns: "full" };
@@ -1402,6 +1463,7 @@
 
   var API = {
     buildPlant: buildPlant,
+    heatmapModel: heatmapModel,
     classicViews: classicViews,
     generateDashboard: generateDashboard,
   };
@@ -1412,24 +1474,33 @@
   // (vitest) never evaluates `extends HTMLElement`, which doesn't exist there.
   if (typeof customElements !== "undefined") {
     // custom:ge-cell-heatmap - merged from ge-cell-heatmap.js.
-    // Renders one row per battery pack: each of the 16 cell voltages coloured
-    // by its mV deviation from that pack's own mean (imbalance visible at any
-    // charge level), plus the pack mean (V) and spread (max-min, mV).
-    // Config: type / batteries (required) / cells / span_mv / title
+    // Renders one row per battery pack: each cell voltage coloured by its mV
+    // deviation from that pack's own mean (imbalance visible at any charge
+    // level), plus the pack mean (V) and spread (max-min, mV).
+    // Config: type / rows or batteries (one required) / cells / span_mv / title.
+    // `rows: [{name, cells: [entity_id, ...]}]` is what the strategy generates
+    // (registry-resolved, so 24-cell modules and area-prefixed ids work);
+    // `batteries: [serial]` + `cells` is the older hand-written form, resolved
+    // by LV entity naming.
     if (!customElements.get("ge-cell-heatmap")) {
       customElements.define("ge-cell-heatmap", class extends HTMLElement {
         setConfig(cfg) {
-          if (!cfg || !Array.isArray(cfg.batteries) || !cfg.batteries.length)
-            throw new Error("ge-cell-heatmap: 'batteries: [serial, ...]' is required");
+          const hasRows = cfg && Array.isArray(cfg.rows) && cfg.rows.length;
+          const hasBatteries = cfg && Array.isArray(cfg.batteries) && cfg.batteries.length;
+          if (!hasRows && !hasBatteries)
+            throw new Error("ge-cell-heatmap: 'rows' or 'batteries: [serial, ...]' is required");
           this._cfg = cfg;
         }
         set hass(hass) { this._hass = hass; this._render(); }
-        getCardSize() { return (this._cfg && this._cfg.batteries.length || 1) + 1; }
+        getCardSize() {
+          const c = this._cfg;
+          return ((c && (c.rows || c.batteries) || []).length || 1) + 1;
+        }
 
         _render() {
           const cfg = this._cfg, hass = this._hass;
           if (!hass || !hass.states) return;
-          const nCells = cfg.cells || 16;
+          const legacyCells = cfg.cells || 16;
           // HA 2026.6+ prefixes entity_ids with the device's area slug
           // (e.g. "sensor.loft_givenergy_battery_..."). Resolve each canonical
           // id to the actual (possibly area-prefixed) id once and cache it on
@@ -1438,48 +1509,41 @@
           // large installs. A stale cache entry (entity_id changed) self-heals
           // - its state lookup misses, so we fall through and re-scan.
           this._cellIdCache = this._cellIdCache || {};
-          const cellState = (s, n) => {
+          const cellId = (s, n) => {
             const canonical = `sensor.givenergy_battery_${s.toLowerCase()}_cell_${n}_voltage`;
             const cached = this._cellIdCache[canonical];
-            if (cached && hass.states[cached]) return hass.states[cached];
+            if (cached && hass.states[cached]) return cached;
             if (hass.states[canonical]) {
               this._cellIdCache[canonical] = canonical;
-              return hass.states[canonical];
+              return canonical;
             }
             for (const eid of Object.keys(hass.states)) {
               const i = eid.indexOf("givenergy_battery_");
               if (i > 0 && `sensor.${eid.slice(i)}` === canonical) {
                 this._cellIdCache[canonical] = eid;
-                return hass.states[eid];
+                return eid;
               }
             }
             return null;
           };
+          const spec = Array.isArray(cfg.rows) && cfg.rows.length
+            ? cfg.rows
+            : cfg.batteries.map((s) => ({
+                name: s,
+                cells: Array.from({length: legacyCells}, (_, i) => cellId(s, i + 1)),
+              }));
+          const model = heatmapModel(spec, (eid) => hass.states[eid] || null);
+          const nCells = model.nCells;
           // `set hass` fires on every HA state change; skip the DOM rebuild
           // unless one of our cells (or the config) actually changed.
           const sig =
-            (cfg.batteries || [])
-              .map((s) => {
-                const lo = s.toLowerCase();
-                let cells = "";
-                for (let n = 1; n <= nCells; n++) {
-                  const st = cellState(lo, n);
-                  cells += (st ? st.state : "?") + ",";
-                }
-                return lo + ":" + cells;
-              })
-              .join("|") +
+            model.rows.map((r) => (r.label || "") + "=" + r.name + ":" + r.vals.join(",")).join("|") +
             "#" + (cfg.title || "") + "/" + (cfg.span_mv != null ? cfg.span_mv : 15);
           if (sig === this._sig) return;
           this._sig = sig;
           const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
             ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
           const span = (cfg.span_mv != null ? cfg.span_mv : 15) / 1000;
-          const valOf = (s, n) => {
-            const st = cellState(s, n);
-            const v = st ? Number(st.state) : NaN;
-            return Number.isFinite(v) ? v : null;
-          };
           const colour = (d) => {
             if (d == null) return "var(--disabled-color, #9e9e9e)";
             const t = Math.max(-1, Math.min(1, d / span));
@@ -1487,23 +1551,26 @@
             return t >= 0 ? `rgb(255,${f},${f})` : `rgb(${f},${f},255)`;
           };
           const head = `<tr><th class="row">#</th>${Array.from({length: nCells}, (_, i) => `<th>${i + 1}</th>`).join("")}<th>m</th><th>&Delta;</th></tr>`;
-          const rows = cfg.batteries.map((s, bi) => {
-            const vals = Array.from({length: nCells}, (_, i) => valOf(s, i + 1));
+          const rows = model.rows.map((r, bi) => {
+            const s = r.name;
+            const vals = r.vals;
             const present = vals.filter((v) => v != null);
             const mean = present.length ? present.reduce((a, b) => a + b, 0) / present.length : null;
             const dmv = present.length ? Math.round((Math.max(...present) - Math.min(...present)) * 1000) : null;
+            // A shorter pack (16 cells beside 24-cell modules) leaves blank cells.
+            const pad = Array.from({length: nCells - vals.length}, () => "<td></td>").join("");
             const cells = vals.map((v) => {
               const d = (v != null && mean != null) ? v - mean : null;
               const dv = d != null ? Math.round(d * 1000) : null;
               const txt = dv != null ? (dv > 0 ? `+${dv}` : `${dv}`) : "";
               const title = v != null ? `${v.toFixed(3)} V` : "no data";
               return `<td title="${title}" style="background:${colour(d)}">${txt}</td>`;
-            }).join("");
+            }).join("") + pad;
             const meanTxt = mean != null ? mean.toFixed(2) : "&mdash;";
             const dTxt = dmv != null ? `${dmv}` : "&mdash;";
-            return `<tr><th class="row" title="${esc(s.toUpperCase())}">${bi + 1}</th>${cells}<td class="num">${meanTxt}</td><td class="num">${dTxt}</td></tr>`;
+            return `<tr><th class="row" title="${esc(String(s).toUpperCase())}">${esc(r.label || bi + 1)}</th>${cells}<td class="num">${meanTxt}</td><td class="num">${dTxt}</td></tr>`;
           }).join("");
-          const packMap = cfg.batteries.map((s, bi) => `${bi + 1} = ${esc(s.toUpperCase())}`).join(" &middot; ");
+          const packMap = model.rows.map((r, bi) => `${esc(r.label || bi + 1)} = ${esc(String(r.name).toUpperCase())}`).join(" &middot; ");
           this.innerHTML = `
             <ha-card header="${esc(cfg.title || "Cell balance")}">
               <style>
