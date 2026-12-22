@@ -97,8 +97,9 @@ explicit user confirmation — do not do either without it.
 
 ## PR workflow
 - Every PR gets a local adversarial review before merge: run the `adversarial-review`
-  skill with both backends (`codex exec` and `ocr review`) against the branch, and work
-  through every finding — fix it or rebut it with evidence — until both come back clear.
+  skill against the branch (the skill chooses the reviewer and strength, and judges
+  against `.review-bar.md`), and work through every finding — fix it or rebut it with
+  evidence — until it comes back clear.
   That is the review; do not wait on the Codex bot's in-PR review (it is unreliable and
   no longer the gate).
 - If a bot reviewer (Codex, CodeRabbit) does leave inline comments, use the
