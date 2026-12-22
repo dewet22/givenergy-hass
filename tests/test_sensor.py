@@ -397,7 +397,9 @@ async def test_inverter_device_model_uses_detected_plant_type(hass, mock_client,
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    device = next(
+        (d for d in dr.async_get(hass).devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert device is not None
     assert device.model == "Hybrid HV (Gen 3)"
     assert device.name == "GivEnergy Inverter SA1234G123"
@@ -1210,7 +1212,9 @@ async def test_aio_modules_create_one_device_each(hass, aio_setup):
         assert device.serial_number == serial
         assert device.model == "AIO Battery Module"
         # Parented to the AIO inverter device specifically, not just any parent.
-        inverter_device = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+        inverter_device = next(
+            (d for d in dev_registry.devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+        )
         assert inverter_device is not None
         assert device.via_device_id == inverter_device.id
 
@@ -1413,7 +1417,9 @@ async def test_hv_stack_creates_one_device(hass, hv_setup):
     assert device.name == "GivEnergy HV Battery SA1234G123 Stack 0x70"
     assert device.model == "HV Battery Stack (BCU)"
     assert device.sw_version == "GA000009"
-    inverter_device = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    inverter_device = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert inverter_device is not None
     assert device.via_device_id == inverter_device.id
     # The value comes off the BCU pack voltage (fixes the inverter-level Unknown).
@@ -1581,7 +1587,7 @@ def test_hv_stack_sensor_unavailable_when_backing_ir_block_stale(mock_plant):
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
     desc = next(d for d in HV_STACK_SENSORS if d.key == "battery_voltage")
-    entity = GivEnergyHvStackSensor(coordinator, desc, 0)
+    entity = GivEnergyHvStackSensor(coordinator, desc, 0, "parent-device-id")
     # Mock BCU has no register LUT, so inject the source register the resolver
     # would derive from the real model (battery_voltage = IR73).
     entity._source_ir_registers = (IR(73),)
@@ -1885,7 +1891,7 @@ def test_battery_sensor_unavailable_when_backing_ir_block_stale(mock_plant):
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0)
+    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0, "parent-device-id")
     # The conftest battery is a MagicMock with no register LUT, so inject the
     # source registers the resolver would derive from the real Battery model.
     entity._source_ir_registers = (IR(64),)
@@ -1919,7 +1925,7 @@ def test_battery_sensor_without_ir_source_keeps_default_availability(mock_plant)
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0)
+    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0, "parent-device-id")
 
     assert entity._source_ir_registers == ()  # mock battery model has no LUT
     mock_plant.register_age = MagicMock()
@@ -1940,7 +1946,7 @@ def test_battery_sensor_available_when_index_out_of_range(mock_plant):
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0)
+    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0, "parent-device-id")
     entity._battery_index = 5  # beyond capabilities.lv_battery_addresses ([0x32])
     entity._source_ir_registers = (IR(64),)
     mock_plant.register_age = MagicMock()
@@ -1961,7 +1967,7 @@ def test_battery_sensor_unavailable_when_pack_becomes_placeholder(mock_plant):
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0)
+    entity = GivEnergyBatterySensor(coordinator, _battery_desc("soc"), 0, "parent-device-id")
 
     # Pack 0 drops: the library now serves an all-None placeholder at its index.
     placeholder = MagicMock()
@@ -2013,7 +2019,7 @@ def test_aio_module_sensor_unavailable_when_backing_ir_block_stale(mock_plant):
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyAioModuleSensor(coordinator, _aio_desc("v_cell_01"), 0)
+    entity = GivEnergyAioModuleSensor(coordinator, _aio_desc("v_cell_01"), 0, "parent-device-id")
     # The mock module is a MagicMock with no register LUT, so inject the
     # source registers the resolver would derive from the real model.
     entity._source_ir_registers = (IR(60),)
@@ -2053,7 +2059,7 @@ def test_aio_module_sensor_without_ir_source_keeps_default_availability(mock_pla
     coordinator.last_update_success = True
     coordinator.update_interval = timedelta(seconds=30)
     coordinator.data = mock_plant
-    entity = GivEnergyAioModuleSensor(coordinator, _aio_desc("v_cell_01"), 0)
+    entity = GivEnergyAioModuleSensor(coordinator, _aio_desc("v_cell_01"), 0, "parent-device-id")
 
     assert entity._source_ir_registers == ()  # mock module model has no LUT
     mock_plant.register_age = MagicMock()
@@ -2496,14 +2502,78 @@ async def test_hv_modules_create_device_per_module_nested_under_stack(hass, mock
     roll-up sensors."""
     entry = await _setup_hv_with_modules(hass, mock_client, expose_per_cell=False)
     dev_registry = dr.async_get(hass)
-    module_dev = dev_registry.async_get_device(identifiers={(DOMAIN, "HV2301A001")})
-    stack_dev = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123_hvstack_0x70")})
+    module_dev = next(
+        (d for d in dev_registry.devices if (DOMAIN, "HV2301A001") in d.identifiers), None
+    )
+    stack_dev = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123_hvstack_0x70") in d.identifiers),
+        None,
+    )
     assert module_dev is not None and stack_dev is not None
     assert module_dev.via_device_id == stack_dev.id
     rollups = _sensor_uids(hass, entry, "HV2301A")
     assert "HV2301A001_cell_voltage_min" in rollups
     assert "HV2301A001_cell_voltage_delta" in rollups
     assert len(rollups) == 2 * len(HV_MODULE_SENSORS)
+
+
+async def test_hv_device_chain_survives_upgrade_and_reload(hass, mock_client):
+    """An existing install already has inverter -> HV stack -> module devices, linked
+    by the identifier-based via_device that earlier versions used. Parent-first
+    registration by id must reuse those devices, keep their registry ids and both
+    links, and create no duplicates, across setup and a reload."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    bmus = [_mock_bmu(serial="HV2301A001", bmu_index=0)]
+    _setup_hv_plant(mock_client, [_mock_hv_stack(0x70, _mock_bcu(), bmus=bmus)])
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.1.100", "port": 8899, "scan_interval": 30},
+        options={CONF_EXPOSE_PER_CELL: False},
+        unique_id="SA1234G123",
+    )
+    entry.add_to_hass(hass)
+    dev_registry = dr.async_get(hass)
+    inverter = dev_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "SA1234G123")},
+        name="GivEnergy Hybrid SA1234G123",
+    )
+    stack = dev_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "SA1234G123_hvstack_0x70")},
+        via_device_id=inverter.id,
+    )
+    module = dev_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "HV2301A001")},
+        via_device_id=stack.id,
+    )
+    before = {d.id for d in dev_registry.devices}
+
+    def check() -> None:
+        devices = {next(iter(d.identifiers))[1]: d for d in dev_registry.devices}
+        assert devices["SA1234G123"].id == inverter.id
+        assert devices["SA1234G123_hvstack_0x70"].id == stack.id
+        assert devices["HV2301A001"].id == module.id
+        assert devices["SA1234G123_hvstack_0x70"].via_device_id == inverter.id
+        assert devices["HV2301A001"].via_device_id == stack.id
+        # No duplicate of any device: each identifier maps to exactly one device,
+        # and every seeded device is still present.
+        assert len(devices) == len(dev_registry.devices)
+        assert before <= {d.id for d in dev_registry.devices}
+        # A live module sensor is attached to the seeded module device.
+        sensor = er.async_get(hass).async_get(
+            _entity_id(hass, "sensor", "HV2301A001_cell_voltage_min")
+        )
+        assert sensor is not None and sensor.device_id == module.id
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    check()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    check()
 
 
 async def test_hv_module_rollup_values(hass, mock_client):
@@ -2723,7 +2793,9 @@ async def test_gateway_creates_whole_house_and_per_aio_sensors(hass, gateway_set
         assert hass.states.get(entity_id).state == expected, key
 
     dev_registry = dr.async_get(hass)
-    device = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    device = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert device is not None
     assert device.name == "GivEnergy Gateway SA1234G123"
     assert device.sw_version == "GAAA0014"

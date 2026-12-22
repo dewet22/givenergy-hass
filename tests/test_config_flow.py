@@ -459,7 +459,7 @@ async def test_options_flow_experimental_fields_are_optional(hass, mock_client, 
     "Not all required fields are filled in" and blocks saving for any entry that
     has never opened the section. Serialising the schema the way the frontend
     receives it, the inner field must be optional so that check never fires."""
-    import voluptuous_serialize
+    import probatio
     from homeassistant.helpers import config_validation as cv
 
     with patch(
@@ -467,7 +467,8 @@ async def test_options_flow_experimental_fields_are_optional(hass, mock_client, 
         (_DEMO_FEATURE,),
     ):
         result = await hass.config_entries.options.async_init(setup_integration.entry_id)
-    serialised = voluptuous_serialize.convert(
+    # The same call HA's flow view uses to send the schema to the frontend.
+    serialised = probatio.to_field_list(
         result["data_schema"], custom_serializer=cv.custom_serializer
     )
     section = next(f for f in serialised if f.get("name") == CONF_EXPERIMENTAL)

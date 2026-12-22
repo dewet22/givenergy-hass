@@ -41,6 +41,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -2633,6 +2634,24 @@ async def async_setup_entry(
 
     entities: list[SensorEntity] = []
 
+    # Child devices (battery packs, modules, HV stacks, managed inverters) link to
+    # their parent by registry device id (via_device_id; HA 2026.10 deprecates the
+    # identifier-based via_device). Register a parent only once it has a child, so a
+    # plant without any never gains a bare device.
+    dev_reg = dr.async_get(hass)
+    parent_ids: dict[str, str] = {}
+
+    def parent_device_id(identifier: str, via_device_id: str | None = None) -> str:
+        if identifier not in parent_ids:
+            parent_ids[identifier] = dev_reg.async_get_or_create(
+                config_entry_id=entry.entry_id,
+                identifiers={(DOMAIN, identifier)},
+                via_device_id=via_device_id,
+            ).id
+        return parent_ids[identifier]
+
+    inverter_serial = coordinator.data.inverter_serial_number
+
     # On an EMS plant the 0x11 device is a controller, but its inverter registers
     # still carry meaningful plant data (PV/grid/battery/AC), so the inverter
     # sensors stay — only the derived House Consumption is gated out per-description
@@ -2706,13 +2725,14 @@ async def async_setup_entry(
         # into `batteries` for the packs we do surface. Mirrors the AIO/BMU loops.
         if not battery.is_valid():
             continue
+        parent = parent_device_id(inverter_serial)
         entities.extend(
-            GivEnergyBatterySensor(coordinator, description, battery_index)
+            GivEnergyBatterySensor(coordinator, description, battery_index, parent)
             for description in BATTERY_SENSORS
         )
         if expose_per_cell:
             entities.extend(
-                GivEnergyBatterySensor(coordinator, description, battery_index)
+                GivEnergyBatterySensor(coordinator, description, battery_index, parent)
                 for description in BATTERY_CELL_SENSORS
             )
 
@@ -2740,13 +2760,14 @@ async def async_setup_entry(
             )
             continue
         seen_module_serials.add(module.serial_number)
+        parent = parent_device_id(inverter_serial)
         entities.extend(
-            GivEnergyAioModuleSensor(coordinator, description, module_index)
+            GivEnergyAioModuleSensor(coordinator, description, module_index, parent)
             for description in AIO_MODULE_SENSORS
         )
         if expose_per_cell:
             entities.extend(
-                GivEnergyAioModuleSensor(coordinator, description, module_index)
+                GivEnergyAioModuleSensor(coordinator, description, module_index, parent)
                 for description in AIO_MODULE_CELL_SENSORS
             )
 
@@ -2762,9 +2783,14 @@ async def async_setup_entry(
     for stack_index, stack in enumerate(coordinator.data.hv_stacks):
         if not stack.bcu.is_valid():
             continue
+        inverter_parent = parent_device_id(inverter_serial)
         entities.extend(
-            GivEnergyHvStackSensor(coordinator, description, stack_index)
+            GivEnergyHvStackSensor(coordinator, description, stack_index, inverter_parent)
             for description in HV_STACK_SENSORS
+        )
+        # The stack is itself the parent of its modules; it links to the inverter.
+        stack_parent = parent_device_id(
+            _hv_stack_device_key(inverter_serial, stack.device_address), inverter_parent
         )
         # HV per-module (BMU) devices (#179), nested under the stack. Roll-ups are
         # always created; the 24+24 per-cell entities are gated behind
@@ -2784,12 +2810,16 @@ async def async_setup_entry(
                 continue
             seen_bmu_serials.add(bmu.serial_number)
             entities.extend(
-                GivEnergyHvModuleSensor(coordinator, description, stack_index, bmu_index)
+                GivEnergyHvModuleSensor(
+                    coordinator, description, stack_index, bmu_index, stack_parent
+                )
                 for description in HV_MODULE_SENSORS
             )
             if expose_per_cell:
                 entities.extend(
-                    GivEnergyHvModuleSensor(coordinator, description, stack_index, bmu_index)
+                    GivEnergyHvModuleSensor(
+                        coordinator, description, stack_index, bmu_index, stack_parent
+                    )
                     for description in HV_MODULE_CELL_SENSORS
                 )
 
@@ -2808,8 +2838,11 @@ async def async_setup_entry(
                 )
                 continue
             seen_managed_serials.add(summary.serial_number)
+            parent = parent_device_id(inverter_serial)
             entities.extend(
-                GivEnergyManagedInverterSensor(coordinator, description, summary.serial_number)
+                GivEnergyManagedInverterSensor(
+                    coordinator, description, summary.serial_number, parent
+                )
                 for description in MANAGED_INVERTER_SENSORS
             )
 
@@ -2818,6 +2851,12 @@ async def async_setup_entry(
     )
 
     async_add_entities(entities)
+
+
+def _hv_stack_device_key(inverter_serial: str, device_address: int) -> str:
+    """Device identifier for an HV stack: the inverter serial plus the BCU's bus
+    address, since a BCU carries no serial of its own."""
+    return f"{inverter_serial}_hvstack_{device_address:#04x}"
 
 
 _MODEL_NAMES: dict[Model, str] = {
@@ -3178,6 +3217,7 @@ class GivEnergyBatterySensor(
         coordinator: GivEnergyUpdateCoordinator,
         description: GivEnergyBatterySensorDescription,
         battery_index: int,
+        parent_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -3195,7 +3235,7 @@ class GivEnergyBatterySensor(
             manufacturer="GivEnergy",
             sw_version=str(battery.bms_firmware_version),
             serial_number=serial,
-            via_device=(DOMAIN, coordinator.data.inverter_serial_number),
+            via_device_id=parent_device_id,
         )
 
     @property
@@ -3247,6 +3287,7 @@ class GivEnergyAioModuleSensor(
         coordinator: GivEnergyUpdateCoordinator,
         description: GivEnergyAioModuleSensorDescription,
         module_index: int,
+        parent_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -3265,7 +3306,7 @@ class GivEnergyAioModuleSensor(
             manufacturer="GivEnergy",
             model="AIO Battery Module",
             serial_number=serial,
-            via_device=(DOMAIN, coordinator.data.inverter_serial_number),
+            via_device_id=parent_device_id,
         )
 
     def _module(self) -> AioBatteryModule | None:
@@ -3316,6 +3357,7 @@ class GivEnergyHvStackSensor(
         coordinator: GivEnergyUpdateCoordinator,
         description: GivEnergyHvStackSensorDescription,
         stack_index: int,
+        parent_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -3326,7 +3368,7 @@ class GivEnergyHvStackSensor(
         self._stack_address = stack.device_address
         self._init_stale_gate(coordinator, type(stack.bcu), description.key)
         inv_serial = coordinator.data.inverter_serial_number
-        device_id = f"{inv_serial}_hvstack_{stack.device_address:#04x}"
+        device_id = _hv_stack_device_key(inv_serial, stack.device_address)
         # Name = parent serial (a BCU has no serial of its own) + the stack's bus
         # address. The address is deliberately the SAME token used by the device
         # id, the modbus logs, givenergy-cli and the Comms per_device attributes —
@@ -3342,7 +3384,7 @@ class GivEnergyHvStackSensor(
             manufacturer="GivEnergy",
             model="HV Battery Stack (BCU)",
             sw_version=stack.bcu.pack_software_version,
-            via_device=(DOMAIN, inv_serial),
+            via_device_id=parent_device_id,
         )
 
     def _stack(self) -> HvStack | None:
@@ -3396,6 +3438,7 @@ class GivEnergyHvModuleSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], Sen
         description: GivEnergyHvModuleSensorDescription,
         stack_index: int,
         bmu_index: int,
+        parent_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -3403,8 +3446,6 @@ class GivEnergyHvModuleSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], Sen
         bmu = stack.bmus[bmu_index]
         serial = bmu.serial_number
         self._bmu_serial = serial
-        inv_serial = coordinator.data.inverter_serial_number
-        stack_device_id = f"{inv_serial}_hvstack_{stack.device_address:#04x}"
         self._attr_unique_id = f"{serial}_{description.key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, serial)},
@@ -3412,7 +3453,7 @@ class GivEnergyHvModuleSensor(CoordinatorEntity[GivEnergyUpdateCoordinator], Sen
             manufacturer="GivEnergy",
             model="HV Battery Module",
             serial_number=serial,
-            via_device=(DOMAIN, stack_device_id),
+            via_device_id=parent_device_id,
         )
 
     def _bmu(self) -> Bmu | None:
@@ -3460,6 +3501,7 @@ class GivEnergyManagedInverterSensor(CoordinatorEntity[GivEnergyUpdateCoordinato
         coordinator: GivEnergyUpdateCoordinator,
         description: GivEnergyManagedInverterSensorDescription,
         serial: str,
+        parent_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -3480,7 +3522,7 @@ class GivEnergyManagedInverterSensor(CoordinatorEntity[GivEnergyUpdateCoordinato
             manufacturer="GivEnergy",
             model="Managed Inverter (EMS)",
             serial_number=serial,
-            via_device=(DOMAIN, coordinator.data.inverter_serial_number),
+            via_device_id=parent_device_id,
         )
 
     def _summary(self) -> InverterSummary | None:

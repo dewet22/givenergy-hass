@@ -200,7 +200,9 @@ async def test_set_ems_charge_target_soc_writes_register(hass, mock_client, ems_
 async def test_ems_device_named_ems(hass, ems_setup):
     """An EMS controller gets its own device identity, so its entities slug to
     givenergy_ems_ rather than givenergy_inverter_."""
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    device = next(
+        (d for d in dr.async_get(hass).devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert device is not None
     assert device.name == "GivEnergy EMS SA1234G123"
 
@@ -251,7 +253,9 @@ async def test_managed_inverter_devices_created_and_parented(hass, managed_ems_s
     """Each managed inverter is its own device, parented to the EMS controller."""
     registry = er.async_get(hass)
     dev_registry = dr.async_get(hass)
-    controller = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    controller = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert controller is not None
     for serial in ("SA1111A001", "SA2222A002"):
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{serial}_managed_power")
@@ -361,13 +365,17 @@ async def test_managed_inverter_namespaced_against_same_serial(
     dev_registry = dr.async_get(hass)
 
     # The controller keeps its bare-serial device identity and its own status sensor.
-    controller = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    controller = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123") in d.identifiers), None
+    )
     assert controller is not None
     assert controller.model != "Managed Inverter (EMS)"
     assert registry.async_get_entity_id("sensor", DOMAIN, "SA1234G123_status") is not None
 
     # The rollup gets a distinct `_managed` device + namespaced sensors — no collision.
-    managed = dev_registry.async_get_device(identifiers={(DOMAIN, "SA1234G123_managed")})
+    managed = next(
+        (d for d in dev_registry.devices if (DOMAIN, "SA1234G123_managed") in d.identifiers), None
+    )
     assert managed is not None
     assert managed.id != controller.id
     assert managed.model == "Managed Inverter (EMS)"

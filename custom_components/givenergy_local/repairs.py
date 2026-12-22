@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import voluptuous as vol
+import probatio as vol
 from givenergy_modbus.client import commands
-from homeassistant.components.repairs import RepairsFlow
+from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
@@ -37,7 +36,7 @@ class ExpectedDevicesMissingRepairFlow(RepairsFlow):
     def __init__(self, data: dict | None) -> None:
         self._data = data or {}
 
-    async def async_step_init(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_init(self, user_input: dict | None = None) -> RepairsFlowResult:
         if user_input is not None:
             # Lazy import to avoid any import cycle with the package __init__.
             from . import _capabilities_store
@@ -67,7 +66,7 @@ class SystemTimeDriftRepairFlow(RepairsFlow):
     def __init__(self, data: dict | None) -> None:
         self._data = data or {}
 
-    async def async_step_init(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_init(self, user_input: dict | None = None) -> RepairsFlowResult:
         if user_input is not None:
             entry_id = self._data.get("entry_id")
             coordinator = self.hass.data.get(DOMAIN, {}).get(entry_id) if entry_id else None
