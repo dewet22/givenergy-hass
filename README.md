@@ -408,7 +408,7 @@ The upstream library makes ~180 inverter fields available; this integration inte
 - `enable_*` flags for low-level inverter behaviour (buzzer, RTC, BMS read, frequency derating, auto-judge battery type, …) — changing these from a UI toggle is rarely what you actually want
 - Battery calibration registers, voltage-adjust trims, low-voltage force-charge timers
 - Charge / discharge slots 3 - 10 (slots 1 and 2 cover typical Eco/Timed usage)
-- Per-slot SOC stops for every slot, including slots 1 and 2: only the single *Charge Target SOC* (HR116) is exposed. The per-slot registers aren't yet in the library's write-safe set, so they can't be set from here (#319)
+- Per-slot SOC stops on an inverter's own schedule, including slots 1 and 2: only the single *Charge Target SOC* (HR116) is exposed. (On an EMS plant, the EMS's own charge, discharge and export slots do have per-slot targets.) The per-slot registers aren't yet in the library's write-safe set, so they can't be set from here (#319)
 - Admin / destructive actions: inverter reboot, BMS flash update, auto-test triggers, ARM-chip select, user-code register
 - Raw debug fields (internal bus voltages, countdown timers, `debug_inverter`)
 - Per-phase three-phase data beyond `Grid Power Phase 1` and the three-phase balance registers

@@ -490,7 +490,9 @@ async def test_ems_meter_power_sensors_for_slots_in_use(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    for n, expected in ((1, "-27"), (3, "1382"), (4, "877")):
+    # Meter 4 is configured but OFFLINE: the entity exists, but its last register
+    # value isn't a live reading, so it reads unknown rather than 877 W.
+    for n, expected in ((1, "-27"), (3, "1382"), (4, "unknown")):
         state = hass.states.get(_entity_id(hass, "sensor", f"SA1234G123_ems_meter_{n}_power"))
         assert state is not None, n
         assert state.state == expected

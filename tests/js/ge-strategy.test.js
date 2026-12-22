@@ -86,9 +86,11 @@ describe("classic dashboard structure", () => {
     const dash = await GE.generateDashboard({}, hass);
     const v = view(dash, "Batteries");
     expect(v).toBeTruthy();
-    expect(v.sections.length).toBe(1);
+    // The stack plus its three modules, which link to the stack, not the inverter.
+    expect(v.sections.length).toBe(4);
     const refs = collectRefs(v);
     expect(refs.some((r) => r.endsWith("_battery_soh"))).toBe(true);
+    expect(refs.some((r) => r.includes("bmu2") && r.endsWith("_cell_voltage_delta"))).toBe(true);
     expect(refs.some((r) => r.endsWith("_number_of_cycles"))).toBe(true);
     expect(hasNullEntity(v)).toBe(false);
     // Battery Health is LV-only (cell heatmap/series); unchanged for HV.
@@ -102,6 +104,33 @@ describe("classic dashboard structure", () => {
     expect(v.sections.length).toBe(1);
     expect(v.sections[0].cards[0].title).toBe("Module MOD1");
     expect(hasNullEntity(v)).toBe(false);
+    expect(view(dash, "Battery Health")).toBeTruthy();
+  });
+
+  it("never borrows another plant's HV stack for a batteryless pinned inverter (#310)", async () => {
+    const hass = makeHass({
+      inverterSerial: "INV123",
+      batterySerials: [],
+      hvStacks: [{ address: "0x70", modules: ["BMU1"] }],
+      extraInverterSerial: "INV999",
+    });
+    const dash = await GE.generateDashboard({ serial: "INV999" }, hass);
+    expect(view(dash, "Batteries")).toBeUndefined();
+    expect(collectRefs(dash).some((r) => r.includes("inv123") || r.includes("bmu1"))).toBe(false);
+  });
+
+  it("drops a Batteries section whose readings are all disabled (#310)", async () => {
+    const hass = makeHass({
+      batterySerials: [],
+      aioModules: ["MOD1"],
+      moduleCells: true,
+      disabledKeys: [
+        "cell_voltage_min", "cell_voltage_max", "cell_voltage_delta",
+        "cell_temperature_min", "cell_temperature_max",
+      ],
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(view(dash, "Batteries")).toBeUndefined();
     expect(view(dash, "Battery Health")).toBeTruthy();
   });
 

@@ -1876,10 +1876,22 @@ EMS_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = (
     ),
 )
 
+
 # Per-meter power for each of the EMS's eight meter slots (#312). Where PV arrives
 # through separate PV inverters metered into the EMS, these carry the per-feed PV
 # that the inverter-style PV String sensors on the controller don't. Created only
-# for slots the EMS reports as in use (online or offline) at setup.
+# for slots the EMS reports as in use (online or offline) at setup; an offline
+# meter reads unknown rather than its last register value. A slot commissioned
+# after setup appears on the next reload of the integration.
+def _ems_meter_power(n: int) -> Callable[[Ems], Any]:
+    def value(ems: Ems) -> Any:
+        if getattr(ems, f"meter_{n}_status") is not MeterStatus.ONLINE:
+            return None
+        return getattr(ems, f"meter_{n}_power")
+
+    return value
+
+
 EMS_METER_POWER_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = tuple(
     GivEnergyEmsSensorDescription(
         key=f"ems_meter_{n}_power",
@@ -1887,7 +1899,7 @@ EMS_METER_POWER_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = tuple(
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_ems_attr(f"meter_{n}_power"),
+        value_fn=_ems_meter_power(n),
     )
     for n in range(1, 9)
 )

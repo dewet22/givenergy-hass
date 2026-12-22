@@ -204,7 +204,7 @@ function makeHass(opts) {
       name: "GivEnergy HV Battery " + invSerial + " Stack " + stack.address,
       via_device_id: "dev_inv",
     });
-    entities.push.apply(entities, entitiesFor(stackId, stackSerial, HV_STACK_KEYS, prefix));
+    entities.push.apply(entities, entitiesFor(stackId, stackSerial, HV_STACK_KEYS, prefix, opts.omitKeys, opts.disabledKeys));
     (stack.modules || []).forEach(function (modSerial, j) {
       const modId = stackId + "_mod" + (j + 1);
       devices.push({
@@ -213,7 +213,7 @@ function makeHass(opts) {
         name: "GivEnergy HV Battery Module " + modSerial,
         via_device_id: stackId,
       });
-      entities.push.apply(entities, entitiesFor(modId, modSerial, MODULE_KEYS, prefix));
+      entities.push.apply(entities, entitiesFor(modId, modSerial, MODULE_KEYS, prefix, opts.omitKeys, opts.disabledKeys));
     });
   });
 
@@ -230,7 +230,7 @@ function makeHass(opts) {
     if (opts.moduleCells) {
       for (let c = 1; c <= 24; c++) modKeys.push("v_cell_" + (c < 10 ? "0" + c : "" + c));
     }
-    entities.push.apply(entities, entitiesFor(modId, modSerial, modKeys, prefix));
+    entities.push.apply(entities, entitiesFor(modId, modSerial, modKeys, prefix, opts.omitKeys, opts.disabledKeys));
   });
 
   // a second inverter plant, to exercise the serial pin / sole-plant selection

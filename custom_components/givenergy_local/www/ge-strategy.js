@@ -202,17 +202,26 @@
     // back to all batteries when the registry exposes no via_device links at
     // all; when links exist, an empty match is genuine (this inverter has no
     // batteries) and must stay empty so we don't show another plant's packs.
-    var anyViaLinks = batteries.some(function (b) {
+    var anyViaLinks = batteries.concat(batteryDevices).some(function (b) {
       return b.viaDeviceId;
     });
     var ownBatteries = batteries.filter(function (b) {
       return target && b.viaDeviceId === target.deviceId;
     });
     if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
-    // Same ownership rule for stacks/modules. HV modules hang off their stack, not
-    // the inverter, so only the stack (which carries SOC/SOH/cycles) is listed.
+    // Same ownership rule for stacks/modules, plus one hop: HV modules hang off
+    // their stack, not the inverter, so a module is owned when its stack is.
+    var ownStackIds = new Set(
+      batteryDevices
+        .filter(function (b) {
+          return target && b.batteryKind === "battery_stack" && b.viaDeviceId === target.deviceId;
+        })
+        .map(function (b) {
+          return b.deviceId;
+        })
+    );
     var ownBatteryDevices = batteryDevices.filter(function (b) {
-      return target && b.viaDeviceId === target.deviceId;
+      return (target && b.viaDeviceId === target.deviceId) || ownStackIds.has(b.viaDeviceId);
     });
     if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
 
@@ -343,9 +352,8 @@
     }
     views.push(overviewView(plant, a, opts));
     views.push(energyView(plant, a));
-    if (plant.batteries.length || (plant.batteryDevices || []).length) {
-      views.push(batteriesView(plant, a));
-    }
+    var batteries = batteriesView(plant, a);
+    if (batteries.sections.length) views.push(batteries);
     if (plant.batteries.length) views.push(batteryHealthView(plant, a));
     views.push(controlsView(plant, a));
     views.push(diagnosticsView(plant, a, opts));
@@ -730,6 +738,20 @@
   }
 
   // An HV stack (BCU) or an AIO/HV module (#310): different keys from an LV pack.
+  function collectEntities(node) {
+    var out = [];
+    (function walk(n) {
+      if (Array.isArray(n)) n.forEach(walk);
+      else if (n && typeof n === "object") {
+        if (typeof n.entity === "string") out.push(n.entity);
+        Object.keys(n).forEach(function (k) {
+          if (k !== "entity") walk(n[k]);
+        });
+      }
+    })(node);
+    return out;
+  }
+
   function batteryDeviceSection(rec, a) {
     var cards = [];
     if (rec.batteryKind === "battery_stack") {
@@ -834,6 +856,10 @@
 
     (plant.batteryDevices || []).forEach(function (rec) {
       sections.push(batteryDeviceSection(rec, a));
+    });
+    // A device whose readings are all disabled would render as titled, empty cards.
+    sections = sections.filter(function (section) {
+      return collectEntities(section).length > 0;
     });
 
     return {
