@@ -16,6 +16,7 @@ from givenergy_modbus.model.inverter import (
     SinglePhaseInverter,
     Status,
 )
+from givenergy_modbus.model.meter import MeterStatus
 from givenergy_modbus.model.plant import PlantCapabilities
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -321,6 +322,10 @@ def mock_ems() -> MagicMock:
     ems.grid_meter_power = -500
     ems.total_battery_power = 800
     ems.remaining_battery_wh = 5000
+    # Per-meter slots (#312): all unused by default; meter tests switch slots on.
+    for n in range(1, 9):
+        setattr(ems, f"meter_{n}_status", int(MeterStatus.DISABLED))
+        setattr(ems, f"meter_{n}_power", 0)
     return ems
 
 

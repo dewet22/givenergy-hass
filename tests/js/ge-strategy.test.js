@@ -72,10 +72,90 @@ describe("classic dashboard structure", () => {
     ]);
   });
 
-  it("omits Battery Health when there are no batteries", async () => {
+  it("omits Batteries and Battery Health when there are no batteries", async () => {
     const hass = makeHass({ batterySerials: [] });
     const dash = await GE.generateDashboard({}, hass);
-    expect(titles(dash)).toEqual(["Overview", "Energy", "Batteries", "Controls", "Diagnostics"]);
+    expect(titles(dash)).toEqual(["Overview", "Energy", "Controls", "Diagnostics"]);
+  });
+
+  it("renders an HV plant's stacks in Batteries instead of a blank view (#310)", async () => {
+    const hass = makeHass({
+      batterySerials: [],
+      hvStacks: [{ address: "0x70", modules: ["BMU1", "BMU2", "BMU3"] }],
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    const v = view(dash, "Batteries");
+    expect(v).toBeTruthy();
+    // The stack plus its three modules, which link to the stack, not the inverter.
+    expect(v.sections.length).toBe(4);
+    const refs = collectRefs(v);
+    expect(refs.some((r) => r.endsWith("_battery_soh"))).toBe(true);
+    expect(refs.some((r) => r.includes("bmu2") && r.endsWith("_cell_voltage_delta"))).toBe(true);
+    expect(refs.some((r) => r.endsWith("_number_of_cycles"))).toBe(true);
+    expect(hasNullEntity(v)).toBe(false);
+    // Battery Health is LV-only (cell heatmap/series); unchanged for HV.
+    expect(view(dash, "Battery Health")).toBeUndefined();
+  });
+
+  it("keeps module layout when AIO module cell sensors are on (#310)", async () => {
+    const hass = makeHass({ batterySerials: [], aioModules: ["MOD1"], moduleCells: true });
+    const dash = await GE.generateDashboard({}, hass);
+    const v = view(dash, "Batteries");
+    expect(v.sections.length).toBe(1);
+    expect(v.sections[0].cards[0].title).toBe("Module MOD1");
+    expect(hasNullEntity(v)).toBe(false);
+    // 24-cell modules stay out of Battery Health's 16-cell LV views for now.
+    expect(view(dash, "Battery Health")).toBeUndefined();
+  });
+
+  it("keeps HV modules when their per-cell sensors are on (#310)", async () => {
+    const hass = makeHass({
+      batterySerials: [],
+      hvStacks: [{ address: "0x70", modules: ["BMU1", "BMU2", "BMU3"] }],
+      moduleCells: true,
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(view(dash, "Batteries").sections.length).toBe(4);
+    // Battery Health stays on directly-linked packs: its heatmap and chart assume
+    // 16-cell LV packs, so 24-cell HV modules are kept out until they're supported.
+    expect(view(dash, "Battery Health")).toBeUndefined();
+  });
+
+  it("never borrows another plant's HV stack for a batteryless pinned inverter (#310)", async () => {
+    const hass = makeHass({
+      inverterSerial: "INV123",
+      batterySerials: [],
+      hvStacks: [{ address: "0x70", modules: ["BMU1"] }],
+      extraInverterSerial: "INV999",
+    });
+    const dash = await GE.generateDashboard({ serial: "INV999" }, hass);
+    expect(view(dash, "Batteries")).toBeUndefined();
+    expect(collectRefs(dash).some((r) => r.includes("inv123") || r.includes("bmu1"))).toBe(false);
+  });
+
+  it("drops a Batteries section whose readings are all disabled (#310)", async () => {
+    const hass = makeHass({
+      batterySerials: [],
+      aioModules: ["MOD1"],
+      moduleCells: true,
+      disabledKeys: [
+        "cell_voltage_min", "cell_voltage_max", "cell_voltage_delta",
+        "cell_temperature_min", "cell_temperature_max",
+      ],
+    });
+    const dash = await GE.generateDashboard({}, hass);
+    expect(view(dash, "Batteries")).toBeUndefined();
+    expect(view(dash, "Battery Health")).toBeUndefined();
+  });
+
+  it("renders an AIO plant's modules in Batteries with cell sensors off (#310)", async () => {
+    const hass = makeHass({ batterySerials: [], aioModules: ["MOD1", "MOD2"] });
+    const dash = await GE.generateDashboard({}, hass);
+    const v = view(dash, "Batteries");
+    expect(v.sections.length).toBe(2);
+    const refs = collectRefs(v);
+    expect(refs.some((r) => r.endsWith("_cell_voltage_delta"))).toBe(true);
+    expect(hasNullEntity(v)).toBe(false);
   });
 
   it("renders one Batteries section per pack", async () => {

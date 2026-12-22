@@ -470,6 +470,63 @@ async def test_ems_sensors_created_and_read(hass, ems_setup):
     assert remaining.state == "5000"
 
 
+def test_ems_meter_power_reads_a_validated_ems_model():
+    """The library's Ems model stores enum fields as plain ints (use_enum_values),
+    so the online check must compare by value: an identity check against
+    MeterStatus.ONLINE made every real meter read unknown (#312)."""
+    from givenergy_modbus.model.ems import Ems
+    from givenergy_modbus.model.register import IR
+    from givenergy_modbus.model.register_cache import RegisterCache
+
+    from custom_components.givenergy_local.sensor import _ems_meter_power
+
+    cache = RegisterCache()
+    for reg in range(2040, 2100):
+        cache[IR(reg)] = 0
+    cache[IR(2043)] = 0x0051  # meters 1, 3 and 4 online (xion2000's capture)
+    cache[IR(2046)] = 0xFFE5  # -27 W, grid
+    cache[IR(2048)] = 1382
+    cache[IR(2049)] = 877
+    ems = Ems.from_register_cache(cache)
+
+    assert _ems_meter_power(1)(ems) == -27
+    assert _ems_meter_power(3)(ems) == 1382
+    assert _ems_meter_power(4)(ems) == 877
+    assert _ems_meter_power(2)(ems) is None
+
+
+async def test_ems_meter_power_sensors_for_slots_in_use(
+    hass, mock_client, mock_plant, mock_inverter, mock_ems, mock_config_entry
+):
+    """Each meter slot the EMS reports in use gets a power sensor (#312): on that
+    plant the PV feeds arrive on meters 3 and 4, which the PV string sensors don't
+    carry. Unused slots get nothing."""
+    from givenergy_modbus.model.meter import MeterStatus
+
+    mock_ems.meter_1_status = int(MeterStatus.ONLINE)
+    mock_ems.meter_1_power = -27
+    mock_ems.meter_3_status = int(MeterStatus.ONLINE)
+    mock_ems.meter_3_power = 1382
+    mock_ems.meter_4_status = int(MeterStatus.OFFLINE)
+    mock_ems.meter_4_power = 877
+    mock_plant.ems = mock_ems
+    mock_inverter.model = Model.EMS
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Meter 4 is configured but OFFLINE: the entity exists, but its last register
+    # value isn't a live reading, so it reads unknown rather than 877 W.
+    for n, expected in ((1, "-27"), (3, "1382"), (4, "unknown")):
+        state = hass.states.get(_entity_id(hass, "sensor", f"SA1234G123_ems_meter_{n}_power"))
+        assert state is not None, n
+        assert state.state == expected
+        assert state.attributes["unit_of_measurement"] == "W"
+        assert state.attributes["device_class"] == "power"
+    for n in (2, 5, 6, 7, 8):
+        assert _entity_id(hass, "sensor", f"SA1234G123_ems_meter_{n}_power") is None, n
+
+
 async def test_no_ems_sensors_for_non_ems_plant(hass, setup_integration):
     """A non-EMS plant must not get the EMS aggregate sensors."""
     assert _entity_id(hass, "sensor", "SA1234G123_ems_grid_meter_power") is None

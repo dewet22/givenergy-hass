@@ -336,6 +336,41 @@ def test_managed_inverter_sensor_descriptions():
     assert status_fn(SimpleNamespace(status=None)) is None
 
 
+async def test_inverter_device_model_uses_detected_plant_type(hass, mock_client, mock_config_entry):
+    """A Gen 3 HV hybrid (DTC 81xx) decodes HR0 to the coarse family "8", which is
+    ALL_IN_ONE, so labelling the device from inverter.model called it an All In One
+    (#323). The label must come from the detected plant type instead."""
+    from givenergy_modbus.model.inverter import Model
+    from givenergy_modbus.model.plant import PlantCapabilities
+
+    mock_client.plant.inverter.model = Model.ALL_IN_ONE
+    mock_client.plant.capabilities = PlantCapabilities(
+        device_type=Model.HYBRID_HV_GEN3,
+        inverter_address=0x11,
+        meter_addresses=[],
+        lv_battery_addresses=[],
+        bcu_stacks=[],
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "SA1234G123")})
+    assert device is not None
+    assert device.model == "Hybrid HV (Gen 3)"
+    assert device.name == "GivEnergy Inverter SA1234G123"
+
+
+def test_every_model_has_a_display_name():
+    """No Model falls through to its raw enum name on the device page."""
+    from givenergy_modbus.model.inverter import Model
+
+    from custom_components.givenergy_local.sensor import _MODEL_NAMES
+
+    assert set(_MODEL_NAMES) == set(Model)
+
+
 async def test_single_phase_only_sensors_absent_on_three_phase(
     hass, mock_client, mock_config_entry
 ):

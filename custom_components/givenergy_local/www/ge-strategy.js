@@ -69,6 +69,10 @@
   function classify(keys) {
     // By entity key, not device name - robust against user device renames.
     if (keys.has("v_cell_01") || keys.has("num_cycles") || keys.has("soc")) return "battery";
+    // HV stacks (BCU) and AIO/HV modules carry different keys from LV packs; with
+    // cell sensors off (the default) they matched nothing above (#310).
+    if (keys.has("number_of_cycles") && keys.has("battery_soh")) return "battery_stack";
+    if (keys.has("cell_voltage_max")) return "battery_module";
     if (keys.has("ems_plant_enable")) return "ems";
     if (keys.has("p_pv")) return "inverter";
     return "other";
@@ -137,6 +141,7 @@
     // classify each device against its FULL key set; collect inverters/ems + batteries
     var inverters = [];
     var batteries = [];
+    var batteryDevices = [];
     geDevices.forEach(function (dev, deviceId) {
       var kind = classify(allKeys.get(deviceId) || new Set());
       var rec = {
@@ -145,7 +150,18 @@
         viaDeviceId: dev.viaDeviceId,
         keys: byDevice.get(deviceId) || new Map(),
       };
-      if (kind === "battery") batteries.push(rec);
+      if (kind === "battery") {
+        // A module with its cell sensors on also matches here (v_cell_01) and stays
+        // on the LV list for the Battery Health heatmap, but its Batteries section
+        // uses the module layout - the LV pack rows don't exist on it (#310).
+        if ((allKeys.get(deviceId) || new Set()).has("cell_voltage_max")) {
+          rec.batteryKind = "battery_module";
+        }
+        batteries.push(rec);
+      } else if (kind === "battery_stack" || kind === "battery_module") {
+        rec.batteryKind = kind;
+        batteryDevices.push(rec);
+      }
       else if (kind === "inverter" || kind === "ems") {
         rec.isEms = kind === "ems";
         inverters.push(rec);
@@ -186,15 +202,53 @@
     // back to all batteries when the registry exposes no via_device links at
     // all; when links exist, an empty match is genuine (this inverter has no
     // batteries) and must stay empty so we don't show another plant's packs.
-    var anyViaLinks = batteries.some(function (b) {
+    var anyViaLinks = batteries.concat(batteryDevices).some(function (b) {
       return b.viaDeviceId;
     });
-    var ownBatteries = batteries.filter(function (b) {
+    // One hop for HV: modules hang off their stack, not the inverter, so a module
+    // belongs to the plant when its via_device is a stack the target owns.
+    var ownStackIds = new Set(
+      batteryDevices
+        .filter(function (b) {
+          return target && b.batteryKind === "battery_stack" && b.viaDeviceId === target.deviceId;
+        })
+        .map(function (b) {
+          return b.deviceId;
+        })
+    );
+    function direct(b) {
       return target && b.viaDeviceId === target.deviceId;
-    });
+    }
+    function viaOwnStack(b) {
+      return ownStackIds.has(b.viaDeviceId);
+    }
+    // `batteries` feeds Battery Health, whose heatmap and voltage chart assume
+    // 16-cell LV naming, so it keeps direct links only. A module reached through
+    // its stack (one with per-cell sensors on lands in `batteries`) is shown in
+    // the Batteries view alongside the other stacks/modules instead.
+    var ownBatteries = batteries.filter(direct);
     if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
+    // Modules with per-cell sensors on (AIO, 24 cells) don't fit Battery Health's
+    // 16-cell LV views either: list them with the other modules instead.
+    var directModules = ownBatteries.filter(function (b) {
+      return b.batteryKind;
+    });
+    ownBatteries = ownBatteries.filter(function (b) {
+      return !b.batteryKind;
+    });
+    var ownBatteryDevices = batteryDevices
+      .filter(function (b) {
+        return direct(b) || viaOwnStack(b);
+      })
+      .concat(directModules, batteries.filter(viaOwnStack));
+    if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
 
-    return { target: target, batteries: ownBatteries, unmatchedSerial: unmatchedSerial };
+    return {
+      target: target,
+      batteries: ownBatteries,
+      batteryDevices: ownBatteryDevices,
+      unmatchedSerial: unmatchedSerial,
+    };
   }
 
   // ----- small helpers -------------------------------------------------------
@@ -316,7 +370,8 @@
     }
     views.push(overviewView(plant, a, opts));
     views.push(energyView(plant, a));
-    views.push(batteriesView(plant, a));
+    var batteries = batteriesView(plant, a);
+    if (batteries.sections.length) views.push(batteries);
     if (plant.batteries.length) views.push(batteryHealthView(plant, a));
     views.push(controlsView(plant, a));
     views.push(diagnosticsView(plant, a, opts));
@@ -700,8 +755,68 @@
     return { title: "Energy", path: "energy", icon: "mdi:lightning-bolt", cards: cards };
   }
 
+  // An HV stack (BCU) or an AIO/HV module (#310): different keys from an LV pack.
+  function collectEntities(node) {
+    var out = [];
+    (function walk(n) {
+      if (Array.isArray(n)) n.forEach(walk);
+      else if (n && typeof n === "object") {
+        if (typeof n.entity === "string") out.push(n.entity);
+        Object.keys(n).forEach(function (k) {
+          if (k !== "entity") walk(n[k]);
+        });
+      }
+    })(node);
+    return out;
+  }
+
+  function batteryDeviceSection(rec, a) {
+    var cards = [];
+    if (rec.batteryKind === "battery_stack") {
+      var addr = /_hvstack_(0x[0-9a-f]+)$/i.exec(String(rec.serial));
+      cards.push({
+        type: "entities",
+        title: addr ? "HV Stack " + addr[1] : "HV Stack",
+        entities: cleanRows([
+          row(a.bat(rec, "battery_soc_max"), "SOC Max"),
+          row(a.bat(rec, "battery_soc_min"), "SOC Min"),
+          row(a.bat(rec, "battery_voltage"), "Voltage"),
+          row(a.bat(rec, "battery_current"), "Current"),
+          row(a.bat(rec, "battery_soh"), "State of Health"),
+          { type: "divider" },
+          row(a.bat(rec, "number_of_cycles"), "Charge Cycles"),
+          row(a.bat(rec, "remaining_battery_capacity_ah"), "Remaining Capacity"),
+          row(a.bat(rec, "battery_nominal_capacity_ah"), "Nominal Capacity"),
+          { type: "divider" },
+          row(a.bat(rec, "charge_energy_today"), "Charge Today"),
+          row(a.bat(rec, "discharge_energy_today"), "Discharge Today"),
+          row(a.bat(rec, "charge_energy_total"), "Charge Total"),
+          row(a.bat(rec, "discharge_energy_total"), "Discharge Total"),
+          row(a.bat(rec, "pack_software_version"), "Pack Software"),
+        ]),
+      });
+    } else {
+      cards.push({
+        type: "entities",
+        title: "Module " + String(rec.serial).toUpperCase(),
+        entities: cleanRows([
+          row(a.bat(rec, "battery_soc"), "SOC"),
+          row(a.bat(rec, "power"), "Power"),
+          row(a.bat(rec, "status"), "Status"),
+          row(a.bat(rec, "cell_voltage_min"), "Cell Voltage Min"),
+          row(a.bat(rec, "cell_voltage_max"), "Cell Voltage Max"),
+          row(a.bat(rec, "cell_voltage_delta"), "Cell Voltage Spread"),
+          row(a.bat(rec, "cell_temperature_min"), "Cell Temp Min"),
+          row(a.bat(rec, "cell_temperature_max"), "Cell Temp Max"),
+        ]),
+      });
+    }
+    return { type: "grid", cards: cards };
+  }
+
   function batteriesView(plant, a) {
     var sections = plant.batteries.map(function (rec) {
+      if (rec.batteryKind) return batteryDeviceSection(rec, a);
       var cards = [];
       if (a.bat(rec, "soc")) {
         cards.push({
@@ -755,6 +870,14 @@
       cards.push({ type: "entities", title: "BMS Diagnostics", entities: cleanRows(bms) });
 
       return { type: "grid", cards: cards };
+    });
+
+    (plant.batteryDevices || []).forEach(function (rec) {
+      sections.push(batteryDeviceSection(rec, a));
+    });
+    // A device whose readings are all disabled would render as titled, empty cards.
+    sections = sections.filter(function (section) {
+      return collectEntities(section).length > 0;
     });
 
     return {
