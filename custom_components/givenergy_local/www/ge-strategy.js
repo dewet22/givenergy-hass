@@ -228,11 +228,19 @@
     // the Batteries view alongside the other stacks/modules instead.
     var ownBatteries = batteries.filter(direct);
     if (!ownBatteries.length && !anyViaLinks) ownBatteries = batteries;
+    // Modules with per-cell sensors on (AIO, 24 cells) don't fit Battery Health's
+    // 16-cell LV views either: list them with the other modules instead.
+    var directModules = ownBatteries.filter(function (b) {
+      return b.batteryKind;
+    });
+    ownBatteries = ownBatteries.filter(function (b) {
+      return !b.batteryKind;
+    });
     var ownBatteryDevices = batteryDevices
       .filter(function (b) {
         return direct(b) || viaOwnStack(b);
       })
-      .concat(batteries.filter(viaOwnStack));
+      .concat(directModules, batteries.filter(viaOwnStack));
     if (!ownBatteryDevices.length && !anyViaLinks) ownBatteryDevices = batteryDevices;
 
     return {

@@ -97,14 +97,15 @@ describe("classic dashboard structure", () => {
     expect(view(dash, "Battery Health")).toBeUndefined();
   });
 
-  it("keeps module layout and the cell heatmap when module cell sensors are on (#310)", async () => {
+  it("keeps module layout when AIO module cell sensors are on (#310)", async () => {
     const hass = makeHass({ batterySerials: [], aioModules: ["MOD1"], moduleCells: true });
     const dash = await GE.generateDashboard({}, hass);
     const v = view(dash, "Batteries");
     expect(v.sections.length).toBe(1);
     expect(v.sections[0].cards[0].title).toBe("Module MOD1");
     expect(hasNullEntity(v)).toBe(false);
-    expect(view(dash, "Battery Health")).toBeTruthy();
+    // 24-cell modules stay out of Battery Health's 16-cell LV views for now.
+    expect(view(dash, "Battery Health")).toBeUndefined();
   });
 
   it("keeps HV modules when their per-cell sensors are on (#310)", async () => {
@@ -144,7 +145,7 @@ describe("classic dashboard structure", () => {
     });
     const dash = await GE.generateDashboard({}, hass);
     expect(view(dash, "Batteries")).toBeUndefined();
-    expect(view(dash, "Battery Health")).toBeTruthy();
+    expect(view(dash, "Battery Health")).toBeUndefined();
   });
 
   it("renders an AIO plant's modules in Batteries with cell sensors off (#310)", async () => {

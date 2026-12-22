@@ -1885,7 +1885,8 @@ EMS_SENSORS: tuple[GivEnergyEmsSensorDescription, ...] = (
 # after setup appears on the next reload of the integration.
 def _ems_meter_power(n: int) -> Callable[[Ems], Any]:
     def value(ems: Ems) -> Any:
-        if getattr(ems, f"meter_{n}_status") is not MeterStatus.ONLINE:
+        # By value: the library stores enum fields as plain ints (use_enum_values).
+        if getattr(ems, f"meter_{n}_status") != MeterStatus.ONLINE:
             return None
         return getattr(ems, f"meter_{n}_power")
 

@@ -324,7 +324,7 @@ def mock_ems() -> MagicMock:
     ems.remaining_battery_wh = 5000
     # Per-meter slots (#312): all unused by default; meter tests switch slots on.
     for n in range(1, 9):
-        setattr(ems, f"meter_{n}_status", MeterStatus.DISABLED)
+        setattr(ems, f"meter_{n}_status", int(MeterStatus.DISABLED))
         setattr(ems, f"meter_{n}_power", 0)
     return ems
 
