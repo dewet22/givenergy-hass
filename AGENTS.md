@@ -14,7 +14,6 @@ givenergy-modbus as its core library.
   `client.refresh()` + `client.load_config()` (full refresh every N ticks)
 - `sensor.py`, `number.py`, `select.py`, `switch.py`, `time.py` — entity platforms
 - `config_flow.py` — UI setup (IP, port, scan interval)
-- `dashboard.py` — `generate_dashboard` service (deprecated; scheduled for removal); produces a Lovelace YAML file
 - `www/` — bundled frontend assets (e.g. `ge-cell-heatmap.js`) served at `/local/`
 
 ## Key Notes
