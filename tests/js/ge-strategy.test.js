@@ -178,6 +178,41 @@ describe("classic dashboard structure", () => {
   });
 });
 
+describe("Battery Health temperature units", () => {
+  const chartOf = async (hass) => {
+    const dash = await withCards(["apexcharts-card"], () => GE.generateDashboard({}, hass));
+    return healthCards(dash).find((c) => c.type === "custom:apexcharts-card" && c.yaxis.some((y) => y.id === "temp"));
+  };
+  const tempAxis = (chart) => chart.yaxis.find((y) => y.id === "temp");
+
+  it("keeps the Celsius axis on a metric install", async () => {
+    const chart = await chartOf(makeHass({ batterySerials: ["BAT1"] }));
+    expect(tempAxis(chart)).toMatchObject({ min: 3, max: 52 });
+    expect(chart.header.title).toContain("degC");
+  });
+
+  it("states the axis, filter and warn labels in Fahrenheit on an imperial install", async () => {
+    const chart = await chartOf(makeHass({ batterySerials: ["BAT1"], tempUnit: "°F" }));
+    // Same linear map, so 45 degC still lines up with the 3.50 V warn line.
+    expect(tempAxis(chart).min).toBeCloseTo(37.4);
+    expect(tempAxis(chart).max).toBeCloseTo(125.6);
+    expect(chart.header.title).toContain("degF");
+    const labels = chart.apex_config.annotations.yaxis.map((x) => x.label && x.label.text).filter(Boolean);
+    expect(labels).toEqual(["warn - 3.50 V / 113 degF", "warn - 3.00 V / 50 degF"]);
+    // A normal 77 degF reading survives the filter.
+    const temp = chart.series.find((s) => s.yaxis_id === "temp");
+    expect(new Function("x", temp.transform)("77")).toBe(77);
+  });
+
+  it("follows a temperature entity's own unit over the install default", async () => {
+    const hass0 = makeHass({ batterySerials: ["BAT1"] });
+    const chart0 = await chartOf(hass0);
+    const eid = chart0.series.find((s) => s.yaxis_id === "temp").entity;
+    const chart = await chartOf(makeHass({ batterySerials: ["BAT1"], entityUnits: { [eid]: "°F" } }));
+    expect(tempAxis(chart).max).toBeCloseTo(125.6);
+  });
+});
+
 describe("cell heatmap rows", () => {
   it("gives LV packs registry-resolved 16-cell rows, area prefix included", async () => {
     const hass = makeHass({ batterySerials: ["BAT1", "BAT2"], areaPrefix: "loft_" });

@@ -276,7 +276,15 @@ function makeHass(opts) {
     area_id: null,
   });
 
+  // `tempUnit` sets the install's unit system; `entityUnits` overrides a single
+  // entity's unit_of_measurement (HA lets a user change it per entity).
+  const states = {};
+  Object.entries(opts.entityUnits || {}).forEach(([eid, unit]) => {
+    states[eid] = { state: "20", attributes: { unit_of_measurement: unit } };
+  });
   return {
+    config: { unit_system: { temperature: opts.tempUnit || "°C" } },
+    states: states,
     callWS: function (msg) {
       if (msg.type === "config/entity_registry/list") return Promise.resolve(entities);
       if (msg.type === "config/device_registry/list") return Promise.resolve(devices);

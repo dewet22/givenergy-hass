@@ -53,7 +53,6 @@
   // Implausible single-sample rejection (mirrors dashboard.py). parseFloat (not
   // Number) so blank/unknown -> NaN -> gap rather than a spurious 0.
   var VOLT_FILTER = "const v = parseFloat(x); return (!isNaN(v) && v > 2.0 && v < 4.0) ? v : null;";
-  var TEMP_FILTER = "const v = parseFloat(x); return (!isNaN(v) && v > -40 && v < 100) ? v : null;";
   var POWER_FILTER = "const v = parseFloat(x); return (!isNaN(v) && v > -20000 && v < 20000) ? v : null;";
 
   // The BMS samples one thermistor per 4-cell group; key suffix per group.
@@ -413,7 +412,7 @@
     views.push(energyView(plant, a));
     var batteries = batteriesView(plant, a);
     if (batteries.sections.length) views.push(batteries);
-    if (cellPacks(plant).length) views.push(batteryHealthView(plant, a));
+    if (cellPacks(plant).length) views.push(batteryHealthView(plant, a, opts));
     views.push(controlsView(plant, a));
     views.push(diagnosticsView(plant, a, opts));
     return views;
@@ -932,7 +931,29 @@
     };
   }
 
-  function healthAnnotations() {
+  // HA converts temperature sensors to the install's unit system (or a per-entity
+  // override), so the data arrives in that unit. The chart's own numbers - temp
+  // axis, filter window, warn labels - are written in degC and restated here in
+  // the sensors' unit; the axis map stays linear, so the warn bands still align.
+  function tempUnit(hass, entityId) {
+    var st = hass && hass.states && entityId && hass.states[entityId];
+    var unit =
+      (st && st.attributes && st.attributes.unit_of_measurement) ||
+      (hass && hass.config && hass.config.unit_system && hass.config.unit_system.temperature);
+    return unit === "\u00b0F" ? "F" : "C";
+  }
+
+  function tempIn(unit, c) {
+    return unit === "F" ? Math.round((c * 9) / 5 + 32) : c;
+  }
+
+  // -40 to 100 degC; -40 is the same in both scales.
+  function tempFilter(unit) {
+    var hi = unit === "F" ? 212 : 100;
+    return "const v = parseFloat(x); return (!isNaN(v) && v > -40 && v < " + hi + ") ? v : null;";
+  }
+
+  function healthAnnotations(unit) {
     var amber = "#f9a825";
     function warnLine(y, text) {
       return {
@@ -951,12 +972,12 @@
     return [
       { y: 3.5, y2: 3.6, fillColor: amber, opacity: 0.14 },
       { y: 2.9, y2: 3.0, fillColor: amber, opacity: 0.14 },
-      warnLine(3.5, "warn - 3.50 V / 45 degC"),
-      warnLine(3.0, "warn - 3.00 V / 10 degC"),
+      warnLine(3.5, "warn - 3.50 V / " + tempIn(unit, 45) + " deg" + unit),
+      warnLine(3.0, "warn - 3.00 V / " + tempIn(unit, 10) + " deg" + unit),
     ];
   }
 
-  function batteryHealthView(plant, a) {
+  function batteryHealthView(plant, a, opts) {
     var voltSeries = [];
     var tempSeries = [];
     var socSeries = [];
@@ -996,7 +1017,6 @@
           color: tempColour,
           stroke_width: 1,
           yaxis_id: "temp",
-          transform: TEMP_FILTER,
         });
       });
       var se = a.bat(rec, "soc");
@@ -1038,23 +1058,29 @@
       });
     }
 
+    var unit = tempUnit(opts && opts.hass, tempSeries.length && tempSeries[0].entity);
+    tempSeries.forEach(function (t) {
+      t.transform = tempFilter(unit);
+    });
     if (voltSeries.length || tempSeries.length) {
       cards.push({
         type: "custom:apexcharts-card",
         header: {
           show: true,
           title:
-            "Cell voltages (left, V) + cell-group temps (right, degC - warn bands shared) - 24h",
+            "Cell voltages (left, V) + cell-group temps (right, deg" + unit + " - warn bands shared) - 24h",
         },
         graph_span: "24h",
         chart_type: "line",
         yaxis: [
           { id: "v", min: 2.9, max: 3.6, decimals: 2 },
-          { id: "temp", opposite: true, min: 3, max: 52, decimals: 0 },
+          unit === "F"
+            ? { id: "temp", opposite: true, min: 37.4, max: 125.6, decimals: 0 }
+            : { id: "temp", opposite: true, min: 3, max: 52, decimals: 0 },
         ],
         apex_config: {
           legend: { show: false },
-          annotations: { yaxis: healthAnnotations() },
+          annotations: { yaxis: healthAnnotations(unit) },
           chart: { height: 330 },
         },
         series: voltSeries.concat(tempSeries),
@@ -1417,6 +1443,7 @@
       maxPowerKw: config.max_power_kw != null ? config.max_power_kw : 10,
       serial: config.serial || null,
       mode: config.mode || "classic",
+      hass: hass,
     };
     // Overlap the bounded card-registration wait (#255) with the registry fetch,
     // so on a warm load (cards already defined) it costs nothing, and on a cold
