@@ -60,14 +60,14 @@ async def managed_ems_setup(
 
 
 async def test_ems_entities_created_for_ems_plant(hass, ems_setup):
-    """EMS plant exposes 18 slot-time + 10 number + 1 switch entities."""
+    """EMS plant exposes 18 slot-time + 11 number + 1 switch entities."""
     registry = er.async_get(hass)
     entries = er.async_entries_for_config_entry(registry, ems_setup.entry_id)
     ems_times = [e for e in entries if e.domain == "time" and "_ems_" in e.unique_id]
     ems_numbers = [e for e in entries if e.domain == "number" and "_ems_" in e.unique_id]
     ems_switches = [e for e in entries if e.domain == "switch" and "_ems_" in e.unique_id]
     assert len(ems_times) == 18  # charge+discharge+export x slots 1-3 x start/end
-    assert len(ems_numbers) == 10  # 9 slot SoC targets + export power limit
+    assert len(ems_numbers) == 11  # 9 slot SoC targets + export limit + car boost
     assert len(ems_switches) == 1  # Flexi EMS Control
 
 
@@ -145,6 +145,23 @@ async def test_set_ems_export_power_limit_writes_command(hass, mock_client, ems_
     (request,) = mock_client.one_shot_command.call_args[0][0]
     assert request.value == 2500
     assert request.device_address == 0x11
+
+
+async def test_ems_inverter_output_sensors(hass, ems_setup):
+    today = hass.states.get(_entity_id(hass, "sensor", "SA1234G123_ems_inverter_output_today"))
+    total = hass.states.get(_entity_id(hass, "sensor", "SA1234G123_ems_inverter_output_total"))
+    assert (today.state, total.state) == ("12.3", "4567.8")
+    assert total.attributes["state_class"] == "total_increasing"
+
+
+async def test_set_ems_car_charge_boost_writes_command(hass, mock_client, ems_setup):
+    entity_id = _entity_id(hass, "number", "SA1234G123_ems_car_charge_boost")
+    assert hass.states.get(entity_id).state == "7000"
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": 11000}, blocking=True
+    )
+    (request,) = mock_client.one_shot_command.call_args[0][0]
+    assert (request.register, request.value) == (2073, 11000)
 
 
 async def test_ems_export_slot_initial_times(hass, ems_setup):
@@ -438,6 +455,8 @@ async def test_upgrade_narrows_retired_entities_on_ems(
         ("sensor", "SA1234G123_e_battery_charge_day"),
         ("sensor", "SA1234G123_e_battery_discharge_day"),
         ("sensor", "SA1234G123_ems_status"),
+        ("sensor", "SA1234G123_e_battery_throughput"),
+        ("sensor", "SA1234G123_e_pv_generation_total"),
         ("sensor", "SA1234G123_status"),
         ("sensor", "SA1234G123_total_failures"),
     ):
@@ -455,6 +474,8 @@ async def test_upgrade_narrows_retired_entities_on_ems(
     assert _entity_id(hass, "sensor", "SA1234G123_e_battery_charge_day") is None
     assert _entity_id(hass, "sensor", "SA1234G123_e_battery_discharge_day") is None
     assert _entity_id(hass, "sensor", "SA1234G123_ems_status") is None
+    assert _entity_id(hass, "sensor", "SA1234G123_e_battery_throughput") is None
+    assert _entity_id(hass, "sensor", "SA1234G123_e_pv_generation_total") is None
     # Retained: meaningful inverter sensor + coordinator diagnostic.
     assert _entity_id(hass, "sensor", "SA1234G123_status") is not None
     assert _entity_id(hass, "sensor", "SA1234G123_total_failures") is not None
@@ -577,6 +598,11 @@ def test_inverter_sensors_gated_off_ems():
         # Derived figure; on EMS plants the per-inverter soc_kwh belongs to the
         # per-inverter config entries, not the controller (#248).
         "soc_kwh",
+        # Inverter-layout names for registers that hold inverter output on the EMS
+        # (givenergy-modbus 2.18.0); EMS Inverter Output carries them instead.
+        "e_battery_throughput",
+        "e_pv_generation_today",
+        "e_pv_generation_total",
     }
     desc = next(d for d in INVERTER_SENSORS if d.key == "p_load_demand")
     inv = MagicMock()
@@ -823,3 +849,36 @@ async def test_battery_energy_entities_created_on_ems(hass, ems_setup):
         assert state.state == "0.0"
         assert state.attributes["unit_of_measurement"] == "kWh"
         assert state.attributes["state_class"] == "total_increasing"
+
+
+def test_ems_inverter_output_unavailable_when_relayed_bank_stale(mock_plant, mock_ems):
+    """The EMS IR(0-59) counters aren't polled by the library on an EMS; they arrive
+    only as relayed cloud reads. Once that bank stops committing past the ceiling the
+    sensors go unavailable instead of holding a frozen value. Other EMS sensors (the
+    polled IR2040+ rollup) keep plain coordinator availability."""
+    from datetime import timedelta
+    from unittest.mock import MagicMock
+
+    from givenergy_modbus.model.register import IR
+
+    from custom_components.givenergy_local.sensor import EMS_SENSORS, GivEnergyEmsSensor
+
+    mock_plant.ems = mock_ems
+    coordinator = MagicMock()
+    coordinator.last_update_success = True
+    coordinator.update_interval = timedelta(seconds=30)
+    coordinator.data = mock_plant
+    mock_plant.register_age = MagicMock(return_value=600.0)
+
+    desc = next(d for d in EMS_SENSORS if d.key == "ems_inverter_output_today")
+    entity = GivEnergyEmsSensor(coordinator, desc)
+    assert entity._source_ir_registers == (IR(37),)  # resolved from the real Ems model
+    assert entity.available is False
+    (addr, _reg) = mock_plant.register_age.call_args.args
+    assert addr == mock_plant.capabilities.inverter_address
+    mock_plant.register_age.return_value = 35.0
+    assert entity.available is True
+
+    rollup = next(d for d in EMS_SENSORS if d.key == "ems_calc_load_power")
+    mock_plant.register_age.return_value = 600.0
+    assert GivEnergyEmsSensor(coordinator, rollup).available is True

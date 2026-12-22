@@ -267,6 +267,20 @@ EMS_NUMBER_DESCRIPTIONS: tuple[GivEnergyEmsNumberEntityDescription, ...] = (
         set_value_cmd=lambda v: commands.set_ems_export_power_limit(int(v)),
         entity_category=EntityCategory.CONFIG,
     ),
+    GivEnergyEmsNumberEntityDescription(
+        # HR2073, "EV Charger Fast Charge Amount" in the GivEnergy app (givenergy-modbus
+        # 2.18.0). The 0-22000 W bound is the library's, taken from GivTCP.
+        key="ems_car_charge_boost",
+        name="EMS Car Charge Boost",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        native_min_value=0,
+        native_max_value=22000,
+        native_step=100,
+        mode=NumberMode.BOX,
+        value_fn=lambda ems: ems.car_charge_boost,
+        set_value_cmd=lambda v: commands.set_car_charge_boost(int(v)),
+        entity_category=EntityCategory.CONFIG,
+    ),
 )
 
 

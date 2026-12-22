@@ -118,8 +118,9 @@ def _retired_inverter_unique_ids(serial: str) -> set[str]:
 
     On an EMS controller the inverter-level *controls* are suppressed (the EMS
     slots are authoritative) and a few inverter sensors are gated via
-    `skip_if_ems` (the controller-local load figures plus Battery Charge/Discharge
-    Today, which the 0x11 controller doesn't populate), plus the dropped duplicate
+    `skip_if_ems` (the controller-local load figures, Battery Charge/Discharge
+    Today, which the 0x11 controller doesn't populate, and the three counters the
+    inverter layout misnames there), plus the dropped duplicate
     `ems_status` aggregate. The rest of the inverter sensors stay — the 0x11 block
     carries real plant data (PV/grid/battery/AC) — so they are deliberately NOT in
     this set.

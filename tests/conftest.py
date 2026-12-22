@@ -226,6 +226,9 @@ def mock_plant(mock_inverter, mock_battery) -> MagicMock:
     # stale-cache test rewinds it. Real Plant derives this from the newest
     # register-block commit; the mock sets it directly.
     plant.last_updated_at = datetime.now(UTC)
+    # No bank ages recorded: the stale gate treats that as fresh. Tests of the gate
+    # override it with an age past the ceiling.
+    plant.register_age = MagicMock(return_value=None)
     return plant
 
 
@@ -345,6 +348,10 @@ def mock_ems() -> MagicMock:
     ems.grid_meter_power = -500
     ems.total_battery_power = 800
     ems.remaining_battery_wh = 5000
+    # IR(0-59) counters and the car charge boost (givenergy-modbus 2.18.0).
+    ems.e_inverter_out_day = 12.3
+    ems.e_inverter_out_total = 4567.8
+    ems.car_charge_boost = 7000
     # Per-meter slots (#312): all unused by default; meter tests switch slots on.
     for n in range(1, 9):
         setattr(ems, f"meter_{n}_status", int(MeterStatus.DISABLED))
