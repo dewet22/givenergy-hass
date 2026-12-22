@@ -2562,11 +2562,16 @@ async def test_hv_device_chain_survives_upgrade_and_reload(hass, mock_client):
         # and every seeded device is still present.
         assert len(devices) == len(dev_registry.devices)
         assert before <= {d.id for d in dev_registry.devices}
+        # A live module sensor is attached to the seeded module device.
+        sensor = er.async_get(hass).async_get(
+            _entity_id(hass, "sensor", "HV2301A001_cell_voltage_min")
+        )
+        assert sensor is not None and sensor.device_id == module.id
 
-    await hass.config_entries.async_setup(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     check()
-    await hass.config_entries.async_reload(entry.entry_id)
+    assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     check()
 
