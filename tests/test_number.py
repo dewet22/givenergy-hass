@@ -435,3 +435,13 @@ async def test_three_phase_ac_pair_writes_hr1110_and_hr1108(
         (request,) = mock_client.one_shot_command.call_args[0][0]
         written.append((request.register, request.value))
     assert written == [(1110, 40), (1108, 40)]
+
+
+async def test_slot_target_floor_is_zero_for_charge_and_four_for_discharge(hass, aio_setup):
+    """2.18.1 takes 0-100 on both (#319). Charge goes to 0 as the app allows (unused
+    slots read 0); discharge keeps the app's 4% floor."""
+    for idx in range(1, 3):
+        charge = hass.states.get(_entity_id(hass, f"SA1234G123_charge_slot_{idx}_target_soc"))
+        discharge = hass.states.get(_entity_id(hass, f"SA1234G123_discharge_slot_{idx}_target_soc"))
+        assert charge.attributes["min"] == 0
+        assert discharge.attributes["min"] == 4
