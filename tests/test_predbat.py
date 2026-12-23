@@ -48,6 +48,7 @@ _HYBRID_INV_KEYS = [
     "e_grid_out_day",
     "e_pv_day",
 ]
+_ENABLE_KEYS = ["enable_charge", "enable_discharge"]
 _BAT_KEYS = ["soc", "num_cycles", "v_cell_01"]
 _AC_EXTRA_KEYS = ["battery_charge_limit_ac", "battery_discharge_limit_ac"]
 _EMS_KEYS = [
@@ -72,7 +73,11 @@ _EMS_KEYS = [
 
 
 def test_single_hybrid_maps_controls_and_telemetry():
-    ents = _entities("INV1", _HYBRID_INV_KEYS, "dev_inv") + _entities("BAT1", _BAT_KEYS, "dev_bat")
+    ents = (
+        _entities("INV1", _HYBRID_INV_KEYS, "dev_inv")
+        + [_ent("INV1", k, "dev_inv", domain="switch") for k in _ENABLE_KEYS]
+        + _entities("BAT1", _BAT_KEYS, "dev_bat")
+    )
     devs = [_dev("dev_inv", "INV1"), _dev("dev_bat", "BAT1", via="dev_inv")]
 
     out = generate_apps_yaml(ents, devs)
@@ -88,6 +93,9 @@ def test_single_hybrid_maps_controls_and_telemetry():
     # soc% from the inverter's battery_soc; soc energy from soc_kwh
     assert "giv_inv1_battery_soc" in out
     assert "giv_inv1_soc_kwh" in out
+    # GE mode's scheduled charge/export toggles -> HR96 / HR59 switches (#287)
+    assert "  scheduled_charge_enable:\n  - switch.giv_inv1_enable_charge\n" in out
+    assert "  scheduled_discharge_enable:\n  - switch.giv_inv1_enable_discharge\n" in out
     # a pure hybrid has no AC pair -> rate omitted with an explanatory HR111/112 comment
     assert "# charge_rate_percent: hybrid rate is the HR111/112 C-rate" in out
     assert "# discharge_rate_percent: hybrid rate is the HR111/112 C-rate" in out
