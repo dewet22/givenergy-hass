@@ -218,12 +218,16 @@ def _slot_target_cmd(kind: str, idx: int) -> Callable[[InverterModel, int], list
     return lambda inv, soc: getattr(inv, f"set_{kind}_slot_target_soc")(idx, soc)
 
 
+# The library takes 0-100 for both (2.18.1). Charge goes down to 0, as in the app,
+# where unused slots also read 0. Discharge keeps the app's own 4% floor (#319).
+_SLOT_TARGET_MIN = {"charge": 0, "discharge": 4}
+
 SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription, ...] = tuple(
     GivEnergyNumberEntityDescription(
         key=f"{kind}_slot_{idx}_target_soc",
         name=f"{kind.title()} Slot {idx} Target SOC",
         native_unit_of_measurement=PERCENTAGE,
-        native_min_value=4,
+        native_min_value=_SLOT_TARGET_MIN[kind],
         native_max_value=100,
         native_step=1,
         mode=NumberMode.BOX,
@@ -243,7 +247,7 @@ EXTENDED_SLOT_TARGET_NUMBER_DESCRIPTIONS: tuple[GivEnergyNumberEntityDescription
         key=f"{kind}_slot_{idx}_target_soc",
         name=f"{kind.title()} Slot {idx} Target SOC",
         native_unit_of_measurement=PERCENTAGE,
-        native_min_value=4,
+        native_min_value=_SLOT_TARGET_MIN[kind],
         native_max_value=100,
         native_step=1,
         mode=NumberMode.BOX,

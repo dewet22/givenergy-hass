@@ -330,7 +330,7 @@ Some energy sensors are model-dependent: on AC-coupled and All-in-One systems th
 | Enable Charge | Switch | |
 | Enable Discharge | Switch | |
 | Charge Target SOC | Number | 4–100 % |
-| Charge / Discharge Slot 1 & 2 Target SOC | Number | 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. On three-phase they're write-only: the inverter's read-back of these isn't polled there, so they show as unknown. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
+| Charge / Discharge Slot 1 & 2 Target SOC | Number | Charge 0–100 %, discharge 4–100 %, the SOC at which that slot stops. All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302 and three-phase. On three-phase they're write-only: the inverter's read-back of these isn't polled there, so they show as unknown. Discharge slot 2's target is less certain: which time window it applies to hasn't been confirmed yet |
 | Charge / Discharge Slot 3 – 10 Target SOC | Number | As above, for slots 3–10 on 10-slot single-phase models (All-in-One, Gen 4, HV Gen 3, Gen 3 above ARM 302). Disabled by default; enable the ones you use |
 | Battery SOC Reserve | Number | 4–100 % |
 | Battery Charge Rate Limit | Number | Battery C-rate (C/100; 50 = 0.5C) |

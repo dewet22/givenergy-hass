@@ -1053,7 +1053,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "givenergy-modbus", specifier = "==2.18.0" }]
+requires-dist = [{ name = "givenergy-modbus", specifier = "==2.18.1" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1067,16 +1067,16 @@ dev = [
 
 [[package]]
 name = "givenergy-modbus"
-version = "2.18.0"
+version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "crccheck" },
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/e6/9409b713775da9212708941321171c1479d34174bbd5faff56a7c22c9f13/givenergy_modbus-2.18.0.tar.gz", hash = "sha256:131c1c3b48dce44c9c0fbd1162890a3e31b4c00f4b3358d34c0b7ef253cd49fa", size = 655611, upload-time = "2026-12-22T21:28:04.898Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/61/63/e7ab7a9c825473d03aef5bac0c5676644b8462446ac8421a9f41d4262685/givenergy_modbus-2.18.1.tar.gz", hash = "sha256:71fa2584172b4a8a18f8e7e6cf0331ecc9fb2f0c75df9c0f3c0964c579c28d22", size = 655845, upload-time = "2026-12-23T10:04:04.093Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fb/81/13be1308fabe8beb4a498402d1e6882681fbc507dab82d55145d521416ff/givenergy_modbus-2.18.0-py3-none-any.whl", hash = "sha256:dc73216dd48d51e500761ea1d2ba62e41968b26f7c843828fa20100d6abd4fa4", size = 238740, upload-time = "2026-12-22T21:28:03.562Z" },
+    { url = "https://files.pythonhosted.org/packages/46/b7/7cc05db1dcec9436ffdade2edd9e1006af0cec616b2bcdfcdb02d9a3810d/givenergy_modbus-2.18.1-py3-none-any.whl", hash = "sha256:6944e8b9a7c2b043da1d3c3162260475b575fff313436d430575b5eb877ae385", size = 238914, upload-time = "2026-12-23T10:04:02.297Z" },
 ]
 
 [[package]]
