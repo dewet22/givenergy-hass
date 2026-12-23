@@ -120,6 +120,11 @@ _SINGLE_INVERTER_MAP: tuple[tuple[str, str], ...] = (
     ("charge_limit", "charge_target_soc"),
     ("discharge_start_time", "discharge_slot_1_start"),
     ("discharge_end_time", "discharge_slot_1_end"),
+    # GE mode switches the timed slots on and off with these; without them Predbat
+    # logs "No entity_id" and can't start or stop scheduled charge/export (#287).
+    # Same registers GivTCP maps there: HR96 and HR59.
+    ("scheduled_charge_enable", "enable_charge"),
+    ("scheduled_discharge_enable", "enable_discharge"),
     ("charge_rate_percent", "battery_charge_limit_ac"),
     ("discharge_rate_percent", "battery_discharge_limit_ac"),
     ("inverter_time", "system_time"),
