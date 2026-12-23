@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import logging
 import platform
@@ -92,16 +93,15 @@ _LOGGER = logging.getLogger(__name__)
 # Bundled frontend module: the dashboard strategy (custom:givenergy) and the
 # cell-balance heatmap card (custom:ge-cell-heatmap) are shipped together in a
 # single JS file, served from this integration's package and auto-loaded so both
-# resolve on any install without a manual HACS/resource registration. Bump
-# _STRATEGY_VERSION whenever the JS changes, to bust the browser cache.
+# resolve on any install without a manual HACS/resource registration. The URL
+# carries a hash of the file's content, so any release that changes the JS busts
+# the browser cache without anyone remembering to bump a version (#310).
 _STRATEGY_FILENAME = "ge-strategy.js"
 _STRATEGY_URL = f"/{DOMAIN}/{_STRATEGY_FILENAME}"
 # Glyph-subsetted woff2 fonts (Fraunces + Geist Mono) used by the flow card,
 # served from the same package dir so they resolve offline without a CDN.
 _FONTS_DIRNAME = "fonts"
 _FONTS_URL = f"/{DOMAIN}/{_FONTS_DIRNAME}"
-_STRATEGY_VERSION = "15"
-
 # Per-config-entry topology cache. PlantCapabilities is persisted as
 # `to_dict()` directly (no envelope) following HA Core's Store convention —
 # future shape changes go through `Store._async_migrate_func` on a subclass,
@@ -271,6 +271,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _strategy_version(path: Path) -> str:
+    """Short content hash of the bundled module, used as its cache-busting query."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
 async def _async_register_frontend_card(hass: HomeAssistant) -> None:
     """Serve and auto-load the bundled frontend module (strategy + heatmap card).
 
@@ -298,7 +303,8 @@ async def _async_register_frontend_card(hass: HomeAssistant) -> None:
                 StaticPathConfig(_FONTS_URL, str(fonts_path), True),
             ]
         )
-        add_extra_js_url(hass, f"{_STRATEGY_URL}?v={_STRATEGY_VERSION}")
+        version = await hass.async_add_executor_job(_strategy_version, module_path)
+        add_extra_js_url(hass, f"{_STRATEGY_URL}?v={version}")
     except Exception as exc:  # noqa: BLE001
         # The bundled module is cosmetic (dashboard frontend). Registering it
         # once at component scope means a failure here is genuinely unexpected,

@@ -1,5 +1,7 @@
 """Tests for integration setup, unload, and config-entry migration."""
 
+import hashlib
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,7 +18,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.givenergy_local import (
     _STRATEGY_URL,
-    _STRATEGY_VERSION,
     async_remove_entry,
     async_setup,
 )
@@ -42,6 +43,7 @@ async def test_frontend_modules_served_and_autoloaded():
     hass = MagicMock()
     hass.data = {}
     hass.http.async_register_static_paths = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
 
     with (
         patch("custom_components.givenergy_local.add_extra_js_url") as add_js,
@@ -52,7 +54,14 @@ async def test_frontend_modules_served_and_autoloaded():
     hass.http.async_register_static_paths.assert_awaited_once()
     served_url = hass.http.async_register_static_paths.call_args.args[0][0].url_path
     assert served_url == _STRATEGY_URL
-    add_js.assert_called_once_with(hass, f"{_STRATEGY_URL}?v={_STRATEGY_VERSION}")
+    # The query is the module's content hash, so a release that changes the JS
+    # busts the browser cache on its own (#310: a stale hand-kept version left
+    # upgraded installs running the old script).
+    module_path = (
+        Path(__file__).parent.parent / "custom_components/givenergy_local/www/ge-strategy.js"
+    )
+    expected = hashlib.sha256(module_path.read_bytes()).hexdigest()[:12]
+    add_js.assert_called_once_with(hass, f"{_STRATEGY_URL}?v={expected}")
 
 
 async def test_frontend_card_registered_once_across_multiple_entries(hass, mock_client):
